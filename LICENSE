@@ -1,5 +1,5 @@
-MyPaste 非商业使用许可协议 v1.0
-MyPaste Non-Commercial Use License v1.0
+MyPaste 非商业使用许可协议 v1.1
+MyPaste Non-Commercial Use License v1.1
 
 Copyright © 2026 SilenceXSJ. All Rights Reserved.
 
@@ -38,6 +38,24 @@ Copyright © 2026 SilenceXSJ. All Rights Reserved.
 本协议不限制适用法律允许无须授权即可实施的行为，也不限制 GitHub 服务条款
 赋予用户在平台内查看和 Fork 公开仓库的权利。第三方依赖及其他第三方材料各自
 适用其原有许可，本协议不改变这些许可。
+
+六、免责声明与责任限制（重要，请在使用前阅读）
+
+1. 本软件按现状提供。在适用法律允许的范围内，作者不作任何明示或默示的保证，
+   包括对适用性、兼容性、持续可用性及无错误运行的保证。作者不保证每次复制都能
+   被记录、历史记录都能恢复，或每次粘贴都能准确送达预期位置。
+
+2. 本软件在本机保存剪贴板历史，不对历史数据库单独加密。过滤规则无法识别所有
+   敏感内容，密码、验证码、个人信息和保密资料可能被保存或误粘贴。请仅处理有权
+   使用的内容，按需授予系统权限，复制敏感内容前暂停记录，粘贴前核对目标窗口和
+   输入位置。请另行备份重要数据，避免将剪贴板历史作为唯一副本。
+
+3. 在适用法律允许的范围内，作者不对因使用或无法使用本软件而产生的间接损失
+   承担责任。对完全由用户误操作、未经授权的第三方改动或其他应用故障造成的
+   数据丢失、信息泄露或其他损失，作者在法律允许的范围内不承担责任。
+
+4. 上述免责和责任限制不适用于人身损害、因作者故意或重大过失造成的财产损失，
+   也不排除或限制适用法律规定不得排除或限制的其他责任或用户权利。
 
 English
 
@@ -87,3 +105,33 @@ This license does not restrict acts that applicable law permits without
 authorization or the right to view and fork a public repository on GitHub
 under its Terms of Service. Third-party dependencies and other third-party
 materials remain subject to their respective licenses.
+
+6. Disclaimer and limitation of liability (important, please read before use)
+
+1. The Software is provided as is. To the extent permitted by applicable law,
+   the Author makes no express or implied warranties, including warranties of
+   fitness for a particular purpose, compatibility, uninterrupted availability
+   or error-free operation. The Author does not guarantee that every copy will
+   be recorded, that history can always be recovered or that every paste will
+   reach its intended destination.
+
+2. The Software stores clipboard history locally and does not separately
+   encrypt the history database. Filters cannot detect all sensitive content.
+   Passwords, verification codes, personal information and confidential
+   material may be saved or pasted unintentionally. Use only content you are
+   authorized to handle. Grant only the permissions you need, pause recording
+   before copying sensitive content, and check the target window and input
+   field before pasting. Back up important data separately and avoid keeping
+   the only copy in clipboard history.
+
+3. To the extent permitted by applicable law, the Author is not liable for
+   indirect losses arising from the use of or inability to use the Software.
+   To the same extent, the Author is not liable for data loss, disclosure of
+   information or other losses caused solely by user error, unauthorized
+   changes by third parties or failures of other applications.
+
+4. These disclaimers and limitations do not apply to liability for personal
+   injury. They also do not apply to liability for property loss caused by
+   the Author's intentional misconduct or gross negligence. All other
+   liabilities and user rights that cannot be excluded or limited under
+   applicable law remain unaffected.
