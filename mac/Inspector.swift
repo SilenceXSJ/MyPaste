@@ -1,13 +1,21 @@
 import AppKit
 import Carbon.HIToolbox
+import PDFKit
+import Quartz
 
 @MainActor
 final class Inspector: NSObject, NSWindowDelegate {
-    private var panel: StripPanel?
+    private(set) var panel: StripPanel?
     private var done: (() -> Void)?
     private var commit: ((ClipData) async throws -> Void)?
     private var paste: (() -> Void)?
-    private var editor: NSTextView?
+    private(set) var editor: NSTextView?
+    private(set) var web: LinkPreview?
+    private(set) var fileView: QLPreviewView?
+    private(set) var pdfView: PDFView?
+    private var files: [URL] = []
+    private var original: ClipData?
+    private var dirty = false
     private(set) var isEditing = false
     private var busy = false
     private var pictureTask: Task<Void, Never>?
@@ -15,7 +23,7 @@ final class Inspector: NSObject, NSWindowDelegate {
     var visible: Bool { panel?.isVisible == true }
 
     func show(
-        clip: Clip?, data: ClipData, editing: Bool, above strip: NSPanel,
+        clip: Clip?, data: ClipData, editing: Bool, above strip: NSPanel, cache: Thumbnails,
         cancel: @escaping () -> Void, save: @escaping (ClipData) async throws -> Void,
         paste: @escaping () -> Void
     ) {
@@ -58,7 +66,36 @@ final class Inspector: NSObject, NSWindowDelegate {
         cancelButton.frame = .init(x: width - 194, y: 14, width: 86, height: 31)
         root.addSubview(cancelButton)
 
-        if let clip, clip.kind.isImage {
+        original = data
+        dirty = false
+        if !isEditing, clip?.kind == .files, !Rich.files(data).isEmpty {
+            files = Rich.files(data)
+            let rect = NSRect(x: body.minX, y: body.minY, width: body.width, height: body.height - 35)
+            let view = QLPreviewView(frame: rect, style: .normal)!
+            root.addSubview(view)
+            fileView = view
+            let choices = NSPopUpButton(
+                frame: NSRect(x: body.minX, y: body.maxY - 32, width: body.width, height: 30))
+            for url in files { choices.menu?.addItem(withTitle: url.path, action: nil, keyEquivalent: "") }
+            choices.selectItem(at: 0)
+            choices.target = self
+            choices.action = #selector(switchFile(_:))
+            root.addSubview(choices)
+            switchFile(choices)
+        } else if !isEditing, clip?.kind == .pdf, let bytes = data.first?[NSPasteboard.PasteboardType.pdf.rawValue],
+            let doc = PDFDocument(data: bytes)
+        {
+            let view = PDFView(frame: body)
+            view.document = doc
+            view.displayMode = .singlePageContinuous
+            view.autoScales = true
+            root.addSubview(view)
+            pdfView = view
+        } else if !isEditing, let clip, clip.kind == .link, let url = Rich.link(data) {
+            let view = LinkPreview(frame: body, url: url, clip: clip, cache: cache)
+            root.addSubview(view)
+            web = view
+        } else if let clip, clip.kind.isImage {
             let imageView = NSImageView(frame: body)
             imageView.imageScaling = .scaleProportionallyUpOrDown
             root.addSubview(imageView)
@@ -107,13 +144,12 @@ final class Inspector: NSObject, NSWindowDelegate {
                     String(data: $0, encoding: .utf8)
                 }
             }.joined(separator: "\n")
-            if clip?.kind == .rich && isEditing { label.stringValue = "编辑后保存为纯文本" }
-            if !isEditing, let bytes = data.first?[NSPasteboard.PasteboardType.rtf.rawValue],
-                let rich = NSAttributedString(rtf: bytes, documentAttributes: nil)
-            {
+            if let first = data.first, let rich = Rich.styled(first) {
                 view.isRichText = true
                 view.textStorage?.setAttributedString(rich)
+                if isEditing { label.stringValue = "保留格式   ·   ⌘B 粗体   ⌘I 斜体   ⌘U 下划线" }
             }
+            if isEditing { view.delegate = self }
             scroll.documentView = view
             root.addSubview(scroll)
             editor = view
@@ -123,6 +159,13 @@ final class Inspector: NSObject, NSWindowDelegate {
         if let editor { window.makeFirstResponder(editor) }
     }
 
+    @objc private func switchFile(_ sender: NSPopUpButton) {
+        guard files.indices.contains(sender.indexOfSelectedItem) else { return }
+        let url = files[sender.indexOfSelectedItem]
+        fileView?.previewItem = url as NSURL
+        message?.stringValue =
+            FileManager.default.fileExists(atPath: url.path) ? url.lastPathComponent : "原文件已移动或删除"
+    }
     private func handle(_ e: NSEvent) -> Bool {
         if editor?.hasMarkedText() == true { return false }
         let cmd = e.modifierFlags.contains(.command)
@@ -138,7 +181,30 @@ final class Inspector: NSObject, NSWindowDelegate {
             switch Int(e.keyCode) {
             case kVK_ANSI_A: editor.selectAll(nil)
             case kVK_ANSI_C: editor.copy(nil)
-            case kVK_ANSI_V: if isEditing { editor.pasteAsPlainText(nil) }
+            case kVK_ANSI_V: if isEditing { editor.paste(nil) }
+            case kVK_ANSI_B, kVK_ANSI_I:
+                if isEditing {
+                    editor.isRichText = true
+                    let trait: NSFontTraitMask = Int(e.keyCode) == kVK_ANSI_B ? .boldFontMask : .italicFontMask
+                    let selection = editor.selectedRange()
+                    let font = editor.typingAttributes[.font] as? NSFont ?? editor.font ?? .systemFont(ofSize: 16)
+                    let manager = NSFontManager.shared
+                    let remove = manager.traits(of: font).contains(trait)
+                    let converted =
+                        remove
+                        ? manager.convert(font, toNotHaveTrait: trait) : manager.convert(font, toHaveTrait: trait)
+                    if selection.length == 0 {
+                        editor.typingAttributes[.font] = converted
+                    } else if editor.shouldChangeText(in: selection, replacementString: nil) {
+                        editor.textStorage?.addAttribute(.font, value: converted, range: selection)
+                        editor.didChangeText()
+                    }
+                }
+            case kVK_ANSI_U:
+                if isEditing {
+                    editor.isRichText = true
+                    editor.underline(nil)
+                }
             case kVK_ANSI_X: if isEditing { editor.cut(nil) }
             case kVK_ANSI_Z:
                 if e.modifierFlags.contains(.shift) {
@@ -168,7 +234,15 @@ final class Inspector: NSObject, NSWindowDelegate {
         busy = true
         Task {
             do {
-                try await commit?(Formats.textData(body))
+                if dirty || original?.isEmpty != false {
+                    let value: ClipData
+                    if let editor, editor.isRichText, let storage = editor.textStorage {
+                        value = try Rich.encode(storage)
+                    } else {
+                        value = Formats.textData(body)
+                    }
+                    try await commit?(value)
+                }
                 busy = false
                 close()
             } catch {
@@ -186,8 +260,17 @@ final class Inspector: NSObject, NSWindowDelegate {
     @objc func close() {
         guard !busy else { return }
         pictureTask?.cancel()
+        original = nil
+        editor?.delegate = nil
+        web?.close()
+        web = nil
+        fileView?.close()
+        fileView = nil
+        files = []
+        pdfView = nil
         panel?.orderOut(nil)
         panel = nil
+        isEditing = false
         editor = nil
         message = nil
         commit = nil
@@ -196,4 +279,8 @@ final class Inspector: NSObject, NSWindowDelegate {
         done = nil
         action?()
     }
+}
+
+extension Inspector: NSTextViewDelegate {
+    func textDidChange(_ notification: Notification) { dirty = true }
 }

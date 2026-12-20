@@ -256,6 +256,8 @@ struct Integration {
         try expect(
             head.cards?.first?.snippet == "连续记录-119" && tail.cards?.last?.snippet == "连续记录-0",
             "120 captures in expected order")
+        let pages = (head.cards ?? []) + (tail.cards ?? [])
+        try expect(head.order == pages.map(\.id) && tail.order == head.order, "binary ID order matches both pages")
         let first = try await capture(Formats.textData(text))
         try expect(first == id, "recopy promotes old ID after images")
         let newClip = try await capture(Formats.textData("other text"))
@@ -285,6 +287,20 @@ struct Integration {
         try expect(try await cb.poll(front: source) == nil, "resume does not import paused data")
         let privateResults = try await db.call(Request(op: "list", query: Query(text: "private"), offset: 0))
         try expect(privateResults.count == 0, "excluded strings absent from search")
+        let onlyHTML = try await capture([[Rich.html: Data("<b>仅有网页格式</b>".utf8)]])
+        try expect(
+            try await db.call(Request(op: "list", query: Query(text: "仅有网页"), offset: 0)).cards?.first?.id
+                == onlyHTML, "HTML-only capture is searchable")
+        let styled = try await db.read([onlyHTML, rich])
+        let joined = Rich.styled(styled[0])
+        try expect(
+            joined?.string.contains("仅有网页格式") == true && joined?.string.hasSuffix("native") == true
+                && styled[0][Rich.rtf] != nil, "mixed rich selections keep a styled representation")
+        let longAddress = "https://example.org/?q=" + String(repeating: "a", count: 800) + "&end=token"
+        let web = try await capture(Formats.textData(longAddress))
+        try expect(
+            Rich.link(try await db.read([web]))?.absoluteString == longAddress,
+            "open uses complete link including tail")
         let folder = try await db.call(Request(op: "setBoard", name: "素材", color: 0xFF8833)).id
         try await db.call(Request(op: "pin", ids: [newClip], board: folder))
         try await db.call(Request(op: "clear"))

@@ -32,8 +32,10 @@ impl Store {
         Self::initialize(Connection::open_in_memory()?)
     }
 
-    fn initialize(db: Connection) -> Result<Self> {
+    fn initialize(mut db: Connection) -> Result<Self> {
         db.busy_timeout(Duration::from_secs(3))?;
+        let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        ensure!(version <= 2, "历史库来自较新的 MyPaste，不能降级打开");
         db.execute_batch(
             "
             PRAGMA foreign_keys=ON;
@@ -60,10 +62,25 @@ impl Store {
                 clip INTEGER NOT NULL REFERENCES clips(id) ON DELETE CASCADE,
                 item INTEGER NOT NULL, uti TEXT NOT NULL, content BLOB NOT NULL,
                 PRIMARY KEY(clip,item,uti)) WITHOUT ROWID;
-            CREATE INDEX IF NOT EXISTS recent ON clips(visible, copied DESC, id DESC);
             CREATE INDEX IF NOT EXISTS pins ON clips(board, pinned DESC, id DESC);
-            PRAGMA user_version=1;",
+            ",
         )?;
+        if version < 2 {
+            let tx = db.transaction()?;
+            // A 0.1 build can rewrite user_version after upgrading an existing database.
+            if !tx.column_exists(None, "boards", "position")? {
+                tx.execute_batch("ALTER TABLE boards ADD COLUMN position INTEGER; UPDATE boards SET position=id;")?;
+            }
+            if !tx.column_exists(None, "clips", "used")? {
+                tx.execute_batch("ALTER TABLE clips ADD COLUMN used INTEGER;")?;
+            }
+            tx.execute_batch(
+                "DROP INDEX IF EXISTS recent;
+             CREATE INDEX IF NOT EXISTS by_usage ON clips(visible,coalesce(used,copied) DESC,id DESC);
+             PRAGMA user_version=2;",
+            )?;
+            tx.commit()?;
+        }
         Ok(Self(db))
     }
 
@@ -89,7 +106,7 @@ impl Store {
     pub fn boards(&self) -> Result<Vec<Board>> {
         let mut stmt = self
             .0
-            .prepare("SELECT id, name, color FROM boards ORDER BY id")?;
+            .prepare("SELECT id, name, color FROM boards ORDER BY coalesce(position,id),id")?;
         Ok(stmt
             .query_map([], |row| {
                 Ok(Board {
@@ -123,7 +140,7 @@ impl Store {
             Ok(id)
         } else {
             self.0.execute(
-                "INSERT INTO boards(name,color) VALUES(?,?)",
+                "INSERT INTO boards(name,color,position) VALUES(?,?,(SELECT coalesce(max(position),0)+1 FROM boards))",
                 params![name, color],
             )?;
             Ok(self.0.last_insert_rowid())
@@ -156,6 +173,51 @@ impl Store {
         Ok(())
     }
 
+    // A nil board reorders tabs. Otherwise move records to that board before
+    // the drop target, preserving the relative order of a multi-selection.
+    pub fn reorder(&mut self, moving: &[Id], board: Option<Id>, before: Option<Id>) -> Result<()> {
+        use std::collections::HashSet;
+        let keys: HashSet<_> = moving.iter().copied().collect();
+        ensure!(
+            !moving.is_empty() && keys.len() == moving.len() && keys.len() <= MAX_ITEMS,
+            "无效的拖动选择"
+        );
+        let mut order = if let Some(b) = board {
+            self.find(&Query {
+                board: Some(b),
+                ..Default::default()
+            })?
+        } else {
+            self.boards()?.into_iter().map(|b| b.id).collect()
+        };
+        if before.is_some_and(|id| keys.contains(&id)) {
+            return Ok(());
+        }
+        order.retain(|id| !keys.contains(id));
+        let index = match before {
+            Some(id) => order.iter().position(|k| *k == id).context("目标已变化")?,
+            None => order.len(),
+        };
+        order.splice(index..index, moving.iter().copied());
+        let tx = self.0.transaction()?;
+        for (i, id) in order.iter().enumerate() {
+            let changed = if let Some(b) = board {
+                tx.execute(
+                    "UPDATE clips SET board=?, pinned=? WHERE id=?",
+                    params![b, (order.len() - i) as i64, id],
+                )?
+            } else {
+                tx.execute(
+                    "UPDATE boards SET position=? WHERE id=?",
+                    params![(i + 1) as i64, id],
+                )?
+            };
+            ensure!(changed == 1, "项目已被移除");
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn capture(&mut self, payload: &Payload, source: &Source, time: i64) -> Result<Id> {
         payload.validate()?;
         let hash = payload.digest();
@@ -168,7 +230,7 @@ impl Store {
         let id = match existing {
             Some(id) => {
                 tx.execute(
-                    "UPDATE clips SET copied=?,visible=1,app=?,bundle=? WHERE id=?",
+                    "UPDATE clips SET copied=?,used=NULL,visible=1,app=?,bundle=? WHERE id=?",
                     params![time, source.name, source.bundle, id],
                 )?;
                 id
@@ -254,7 +316,7 @@ impl Store {
         let tx = self.0.transaction()?;
         for (idx, &id) in ids.iter().enumerate() {
             tx.execute(
-                "UPDATE clips SET copied=?,visible=1 WHERE id=?",
+                "UPDATE clips SET used=?,visible=1 WHERE id=?",
                 params![time - (idx as i64), id],
             )?;
         }
@@ -314,7 +376,7 @@ impl Store {
         let mut sql =
             String::from("SELECT c.id FROM clips c LEFT JOIN boards b ON b.id=c.board WHERE ");
         let mut args = Vec::<Value>::new();
-        if let Some(b) = query.board.filter(|_| !query.searching()) {
+        if let Some(b) = query.board {
             sql.push_str("c.board=?");
             args.push(b.into());
         } else if query.searching() {
@@ -351,7 +413,7 @@ impl Store {
         sql.push_str(if query.board.is_some() && !query.searching() {
             " ORDER BY c.pinned DESC,c.id DESC"
         } else {
-            " ORDER BY c.copied DESC,c.id DESC"
+            " ORDER BY coalesce(c.used,c.copied) DESC,c.id DESC"
         });
         let mut stmt = self.0.prepare_cached(&sql)?;
         Ok(stmt
@@ -359,17 +421,49 @@ impl Store {
             .collect::<rusqlite::Result<_>>()?)
     }
 
-    pub fn delete(&mut self, ids: &[Id]) -> Result<()> {
+    // One bounded, connection-private undo step. No trash is written to disk.
+    pub fn delete(&mut self, ids: &[Id]) -> Result<bool> {
         let tx = self.0.transaction()?;
-        for &id in ids {
-            tx.execute("DELETE FROM clips WHERE id=?", [id])?;
+        tx.execute_batch(
+            "DROP TABLE IF EXISTS temp.trash;
+            DROP TABLE IF EXISTS temp.trash_data;
+            CREATE TEMP TABLE trash AS SELECT * FROM clips WHERE 0;
+            CREATE TEMP TABLE trash_data AS SELECT * FROM formats WHERE 0;",
+        )?;
+        for id in ids {
+            tx.execute("INSERT INTO trash SELECT * FROM clips WHERE id=?", [id])?;
         }
+        let size: i64 =
+            tx.query_row("SELECT coalesce(sum(size),0) FROM trash", [], |r| r.get(0))?;
+        let undo = size > 0 && size <= MAX_BYTES as i64;
+        if undo {
+            tx.execute_batch("INSERT INTO trash_data SELECT * FROM formats WHERE clip IN (SELECT id FROM trash);")?;
+        }
+        tx.execute_batch("DELETE FROM clips WHERE id IN (SELECT id FROM trash)")?;
+        if !undo {
+            tx.execute_batch("DROP TABLE trash; DROP TABLE trash_data;")?
+        }
+        tx.commit()?;
+        Ok(undo)
+    }
+
+    pub fn restore(&mut self) -> Result<()> {
+        let tx = self.0.transaction()?;
+        tx.execute_batch(
+            "UPDATE trash SET board=NULL,visible=1 WHERE board NOT IN (SELECT id FROM boards);
+            UPDATE trash SET digest=NULL WHERE digest IN (SELECT digest FROM clips);
+            INSERT INTO clips SELECT * FROM trash;
+            INSERT INTO formats SELECT * FROM trash_data;
+            DROP TABLE temp.trash; DROP TABLE temp.trash_data;",
+        )
+        .context("撤销已过期")?;
         tx.commit()?;
         Ok(())
     }
 
     pub fn expire(&mut self, cutoff: i64) -> Result<usize> {
         let tx = self.0.transaction()?;
+        tx.execute_batch("DROP TABLE IF EXISTS temp.trash; DROP TABLE IF EXISTS temp.trash_data;")?;
         let removed = tx.execute(
             "DELETE FROM clips WHERE board IS NULL AND copied < ?",
             [cutoff],
@@ -447,6 +541,85 @@ mod tests {
         )
         .unwrap()
     }
+    #[test]
+    fn undo_and_clear() -> Result<()> {
+        let mut db = Store::memory()?;
+        let a = save(&mut db, "old", 1);
+        assert!(db.delete(&[a])?);
+        db.restore()?;
+        assert_eq!(db.payload(a)?.plain().unwrap(), "old");
+        assert!(db.restore().is_err());
+        db.delete(&[a])?;
+        db.expire(i64::MAX)?;
+        assert!(db.restore().is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn local_workflows() -> Result<()> {
+        let mut db = Store::memory()?;
+        let a = save(&mut db, "alpha", 1);
+        let b = save(&mut db, "beta", 2);
+        let c = save(&mut db, "gamma", 3);
+        let x = db.put_board(None, "x", 1)?;
+        let y = db.put_board(None, "y", 2)?;
+        db.pin(&[a, b], Some(x))?;
+        db.reorder(&[y], None, Some(x))?;
+        assert_eq!(db.boards()?[0].id, y);
+        db.reorder(&[c], Some(x), Some(b))?;
+        let mut query = Query {
+            board: Some(x),
+            ..Default::default()
+        };
+        assert_eq!(db.find(&query)?, [a, c, b]);
+        assert!(db.reorder(&[c], Some(x), Some(999)).is_err());
+        assert_eq!(db.find(&query)?, [a, c, b]);
+        db.pin(&[b], Some(y))?;
+        query.text = "beta".into();
+        assert!(db.find(&query)?.is_empty());
+        db.promote(&[a], 1000)?;
+        assert_eq!(db.card(a)?.copied, 1);
+        assert_eq!(db.find(&Query::default())?[0], a);
+        assert!(
+            db.find(&Query {
+                since: Some(20),
+                ..Default::default()
+            })?
+            .is_empty()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn migrate_v1_preserves_history_and_preferences() -> Result<()> {
+        let db = Connection::open_in_memory()?;
+        db.execute_batch("CREATE TABLE boards(id INTEGER PRIMARY KEY,name TEXT,color INTEGER);
+         INSERT INTO boards VALUES(5,'work',1);
+         CREATE TABLE clips(id INTEGER PRIMARY KEY,digest BLOB UNIQUE,kind INTEGER,title TEXT,preview TEXT,detail TEXT,search TEXT,app TEXT,bundle TEXT,copied INTEGER,size INTEGER,visible INTEGER,board INTEGER,pinned INTEGER);
+         INSERT INTO clips VALUES(42,NULL,1,'','hello','','hello','x','x',30,5,1,5,1);
+         CREATE TABLE config(id INTEGER PRIMARY KEY,settings TEXT);
+         INSERT INTO config VALUES(1,'{\"days\":7,\"direct\":false}'); PRAGMA user_version=1;")?;
+        let db = Store::initialize(db)?;
+        assert_eq!(db.find(&Query::default())?, [42]);
+        assert_eq!(db.card(42)?.board, Some(5));
+        assert_eq!(db.settings()?.days, 7);
+        assert!(!db.settings()?.direct);
+        assert_eq!(
+            db.0.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?,
+            2
+        );
+        let db = Store::initialize(db.0)?;
+        db.0.execute_batch("PRAGMA user_version=1; UPDATE boards SET position=123;")?;
+        let db = Store::initialize(db.0)?;
+        assert_eq!(
+            db.0.query_row("SELECT position FROM boards WHERE id=5", [], |r| r
+                .get::<_, i64>(0))?,
+            123
+        );
+        assert_eq!(db.card(42)?.board, Some(5));
+        Ok(())
+    }
+
     #[test]
     fn recopy_preserves_identity_and_pin() -> Result<()> {
         let mut db = Store::memory()?;

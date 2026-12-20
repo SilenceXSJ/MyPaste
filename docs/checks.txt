@@ -1,15 +1,30 @@
+MyPaste 0.4.1 (5) · macOS 27.3 (26C62) · arm64
+
+./scripts/test.sh · Rust and isolated pasteboard checks
+running 14 tests
 test model::tests::common_password_markers_and_sources_are_ignored ... ok
-test model::tests::multi_copy_preserves_order_and_fails_safe_for_plain ... ok
 test model::tests::identical_text_with_different_style_is_distinct ... ok
+test model::tests::multi_copy_preserves_order_and_fails_safe_for_plain ... ok
 test model::tests::preserve_multiple_files_and_literal_percent ... ok
 test model::tests::classification_rejects_numeric_ids_and_non_web_urls ... ok
-test store::tests::recopy_preserves_identity_and_pin ... ok
-test store::tests::clear_history_and_age_limit_leave_pins_searchable ... ok
-test store::tests::search_tokens_sources_dates_and_literal_sql_metacharacters ... ok
+test store::tests::migrate_v1_preserves_history_and_preferences ... ok
 test store::tests::transaction_rolls_back_invalid_pin_edit_and_reorder_work ... ok
+test store::tests::undo_and_clear ... ok
+test store::tests::recopy_preserves_identity_and_pin ... ok
+test store::tests::search_tokens_sources_dates_and_literal_sql_metacharacters ... ok
+test store::tests::clear_history_and_age_limit_leave_pins_searchable ... ok
+test store::tests::local_workflows ... ok
 test store::tests::reopen_database_restores_binary_parts_and_settings ... ok
 test store::tests::full_clear_reclaims_large_image_pages ... ok
-test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+   Doc-tests mypaste_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
 PASS startup skips old content
 PASS UTF-8 / emoji / whitespace round trip
 PASS independent NSTextView received Chinese, line breaks and emoji
@@ -52,6 +67,7 @@ PASS public.jpeg image file back to original data
 PASS old temporary export cleaned
 PASS 4K TIFF thumbnail uses original dimensions
 PASS 4K TIFF original round trip
+4K sample 33179970 bytes · 169 ms
 PASS 4K image deduplication
 PASS image with HTML, text and TIFF uses a single original PNG
 PASS native NSImage copy
@@ -63,6 +79,7 @@ PASS independent NSTextView received GIF image at source size
 PASS second process for GIF
 PASS 120 captures, complete pagination
 PASS 120 captures in expected order
+PASS binary ID order matches both pages
 PASS recopy promotes old ID after images
 PASS original RTF and plain representation
 PASS plain paste strips RTF
@@ -75,6 +92,9 @@ PASS concealed content is rejected
 PASS ignored app
 PASS resume does not import paused data
 PASS excluded strings absent from search
+PASS HTML-only capture is searchable
+PASS mixed rich selections keep a styled representation
+PASS open uses complete link including tail
 PASS clear persists
 PASS reopen retains pin
 PASS isolated receiver ready
@@ -84,21 +104,26 @@ PASS send ⌘V to isolated image destination
 PASS isolated receiver image-ok
 PASS isolated receiver exit
 All isolated pasteboard checks passed
+
+python3 tests/WebFixture.py · optimized window suite after releasing ⇧⌘V
+sandbox_extension_consume failed: 1 (Operation not permitted)
 PASS isolated test mode
 PASS nonactivating panel receives keys
 PASS installed Paste height
 PASS first card selected
 PASS macOS 27.3 scoped AX key resolved
-PASS installed first launch requests paste permission
-PASS normal relaunch does not prompt repeatedly
-PASS explicit installer request is supported
-PASS demo never requests permission
-PASS copy-only preference skips permission requests
-PASS uninstalled build never prompts on launch
+PASS ordinary launch never opens system settings
+PASS demo never prompts
+PASS manual mode never prompts
+PASS uninstalled build skips automatic request
+PASS explicit installed request remains available
 PASS default shortcut is Shift-Command-V
 PASS wait for Paste without assigning an alternate shortcut
 PASS register OS shortcut ⇧⌘V after Paste exits
 PASS Carbon activation opens the MyPaste panel exactly once
+PASS two simultaneous custom Carbon registrations
+PASS Carbon routes each event exactly once and opens the panel
+PASS released Carbon shortcut can be reassigned
 PASS right arrow selects image
 PASS panel remains after preview
 PASS Return put full image on private macOS clipboard
@@ -110,6 +135,7 @@ PASS identify missing permission separately from copy-only mode
 PASS reject focus change
 PASS reject late clipboard replacement
 PASS paste conditions match
+PASS first Return selects results without pasting
 PASS Return during debounce waits for correct image
 PASS Escape dismisses
 PASS hidden panel removes outside click monitor
@@ -139,39 +165,101 @@ PASS second mouse-up cannot send a duplicate paste
 PASS control-click opens context menu only
 PASS copy-only click respects user preference
 PASS one click requests paste and keeps content without access
+PASS first denied paste offers opt-in from the toast
+PASS second denied paste stays manual without repeated global authorization hint
 PASS single-click receiver ready
 PASS single text click posts exactly once after focus settles
 PASS single-click receiver text-ok
 PASS single click pastes exact clicked image once
 PASS single-click receiver image-ok
 PASS click receiver exit
+PASS jump to final item without fetching intervening pages
+PASS refresh preserves selected IDs and cursor across pages
+PASS immediate Return after End sends last item
+PASS End and Return while opening use the new order after previous paste promotion
+PASS card accepts an internal drag on its left edge
+PASS drop to reorder pinboard items
+PASS tab receives board reorder
+PASS board order persists after reload
+PASS tab receives cards from another board
+PASS no cross-board search leak
+PASS drop preflight rejects password sources and protected representations
+PASS foreign named pasteboard drop inserts before target
+PASS Finder drag exposes original bytes and URL
+PASS real pasteboard consumes both file and image drag representations
+PASS second thumbnail reuses the same bitmap
+PASS compact panel suppresses color headers
+PASS double-click mode single click selects only
+PASS double-click preference and compact height persist
+PASS duplicate custom shortcut rejected
+PASS custom next pinboard shortcut
+PASS three preferences tabs open without changing clipboard
+PASS Quick Look gets the untruncated file URL
+PASS PDFKit preserves both pages and renders a card
+PASS link preview waits for explicit network action
+PASS local WebKit returns a title and image preview
+PASS editing keeps the original bold run
+PASS stack from history preserves visible order
+PASS reverse stack
+PASS undo restores removed stack item
+PASS duplicate copies have independent queue positions
+PASS drag reorders queue
+PASS stack plain mode strips formatting
+PASS missing authorization retains queue
+PASS lost focus retains queue
+PASS closing the queue cancels delayed paste
+PASS manual out-of-turn copy consumes one
+PASS independent receiver ready
+PASS independent receiver stack-1
+PASS independent receiver stack-2
+PASS independent receiver stack-3
+PASS independent receiver stack-4
+PASS last item closes panel and recipient gets correct order including duplicates and Paste All
+PASS undo after Paste All restores remaining items
+PASS overflow keeps active board and menu visible
+PASS show guide once for new and upgrading users
+PASS background launch keeps guide pending for interaction
+PASS guide preview requires explicit demo option
+PASS explicit request avoids overlapping first launch UI
+PASS first interactive open shows guide without a strip
+PASS shortcut during guide does not open another panel
+PASS setup honors saved settings and demo has no login side effect
+PASS guide rejects reserved paste shortcut
+PASS guide records a new shortcut
+PASS guide changes retention via shared settings
+PASS global access screen never prompts in demo
+PASS no global permission request on page navigation
+PASS explicit enable triggers one global request and waits
+PASS repeated click does not request duplicate consent
+PASS opening privacy settings is not authorization
+PASS back navigation from permissions
+PASS copy only completes onboarding and persists completion
+PASS subsequent open shows history
+PASS settings shortcut shows permissions without enabling access
+PASS simulated global grant waits for confirmation in manual mode
+PASS revocation before click cannot finish as allowed
+PASS finish turns on direct paste after simulated grant
+PASS skip suppresses repeated onboarding without changing paste mode
+PASS onboarding never writes to clipboard or replays a paste
 All window checks passed
-PASS ZIP signature, executable, architecture, minimum macOS and icon
-PASS archived app displays 1800 × 332 panel in demo mode
+
+./scripts/verify.sh · local ZIP, separate demo launches
+PASS ZIP integrity, executable, architecture, minimum macOS and icon
+LOCAL ONLY: this test does not certify a downloaded ZIP. Use --distribution for Gatekeeper checks.
+PASS Launch Services opened the app with a 1800 × 332 panel in demo mode
+PASS system clipboard generation unchanged
+PASS Launch Services opened the app with a 600 × 510 panel in demo mode
 PASS system clipboard generation unchanged
 
-Separate cross-process check using an external, non-key test window
-Original
-Click target lies above panel false
-before: panel visible true
-received NSEventType(rawValue: 1) correctWindow=true
-received NSEventType(rawValue: 2) correctWindow=true
-after: panel visible true, clicks 2, pointer unchanged true
-Updated left
-Click target lies above panel false
-before: panel visible true
-received NSEventType(rawValue: 1) correctWindow=true
-received NSEventType(rawValue: 2) correctWindow=true
-after: panel visible false, clicks 2, pointer unchanged true
-Updated right
-Click target lies above panel false
-before: panel visible true
-received NSEventType(rawValue: 3) correctWindow=true
-received NSEventType(rawValue: 4) correctWindow=true
-after: panel visible false, clicks 2, pointer unchanged true
-Updated middle
-Click target lies above panel false
-before: panel visible true
-received NSEventType(rawValue: 25) correctWindow=true
-received NSEventType(rawValue: 26) correctWindow=true
-after: panel visible false, clicks 2, pointer unchanged true
+Additional local signature and installation checks (outside totals)
+Pre-onboarding executable SHA-256  060201c96120eb26354fc623f947215f893b3ed45af9a7a77484ec5ac6802d1f
+Final executable SHA-256           967974582dbb7edd3c9646b407f27579662f73174f1a826e0ee7c7b745850583
+check-upgrade old local build -> new local build  0
+check-upgrade new local build -> old local build  0
+check-upgrade ad hoc 0.4.0 -> new local build     1 (expected mismatch)
+Installed app matches dist/MyPaste.app
+Installed guide window 600 × 510
+Global access preflight at first launch  not-granted
+
+./scripts/verify.sh --distribution · separate distribution check
+Exit 70 · Notary Ticket Missing

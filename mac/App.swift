@@ -3,6 +3,9 @@ import AppKit
 @main
 enum MyPasteMain {
     @MainActor static func main() {
+        #if !PANEL_TEST
+            PermissionRestart.handleIfNeeded()
+        #endif
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         do {
@@ -35,6 +38,12 @@ final class Controller: NSObject, NSApplicationDelegate {
     let clipboard: Clipboard
     let strip: Strip
     let shortcut = GlobalShortcut()
+    let stackKey = GlobalShortcut(signature: 0x4D50_5343)
+    lazy var stack = PasteStack(self)
+    var preferences: Preferences?
+    lazy var guide = Onboarding(self)
+    var pendingGuide = false
+    var lastUndo: (() async throws -> Void)?
     let toast = Toast()
     let pasteAccess = PasteAuthorization()
     let demo: Bool
@@ -49,6 +58,7 @@ final class Controller: NSObject, NSApplicationDelegate {
     var lastCleanup = Date()
     var isSending = false
     var shortcutName: String { demo ? "演示模式" : shortcut.name }
+    private var shownAccessHint = false
     var needsDirectPasteAccess = false
     #if PANEL_TEST
         var testDelivery: (@MainActor (Int, NSPasteboard) async -> DirectPaste.Delivery)?
@@ -64,12 +74,14 @@ final class Controller: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        let login = Self.loginLaunch
         Task {
             do {
                 settings = try await history.settings()
                 try await history.call(Request(op: "clean"))
                 if demo { try await Samples.populate(history) }
-                setup()
+                let resumed = !demo && guide.resumeIfGranted()
+                setup(login: login, resumed: resumed)
             } catch {
                 NSAlert(error: error).runModal()
                 NSApp.terminate(nil)
@@ -82,7 +94,7 @@ final class Controller: NSObject, NSApplicationDelegate {
         return true
     }
 
-    private func setup() {
+    private func setup(login: Bool, resumed: Bool) {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         status = item
         if let button = item.button {
@@ -90,19 +102,28 @@ final class Controller: NSObject, NSApplicationDelegate {
             button.target = self
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
         }
+        strip.dragEnabled = !demo
+        strip.onDragEnd = { [weak self] in self?.dismiss() }
         strip.onCommand = { [weak self] cmd in self?.dispatch(cmd) }
         clipboard.paused = settings.paused
         if !demo {
             DirectPaste.reportAccess()
             pasteAccess.onReady = { [weak self] in
+                self?.stack.updateKeys()
                 self?.refreshStatus()
-                self?.notify("直接粘贴已获授权")
+                if self?.guide.visible == true { self?.guide.refreshAccess() } else { self?.notify("已允许粘贴到所有 App") }
             }
-            pasteAccess.onSettings = { [weak self] opened in
-                self?.notify(opened ? "点「＋」选择 MyPaste，再选「选取App」" : "请在隐私与安全性中打开「系统与App保护覆盖」")
+            pasteAccess.onSettings = { [weak self] in
+                let opened = DirectPaste.openPrivacy()
+                if self?.guide.visible == true {
+                    self?.guide.settingsOpened(opened)
+                    return
+                }
+                self?.notify(opened ? "添加 MyPaste，选择允许控制所有 App" : "请在隐私与安全性中打开「系统与 App 保护覆盖」")
             }
             toast.onRequestAccess = { [weak self] in self?.requestPasteAccess() }
             Task.detached(priority: .background) { ImageFiles.cleanup() }
+            stackKey.onOpen = { [weak self] in self?.activateStack() }
             shortcut.onOpen = { [weak self] in self?.toggle() }
             register()
             let center = NSWorkspace.shared.notificationCenter
@@ -116,16 +137,30 @@ final class Controller: NSObject, NSApplicationDelegate {
         }
         pasteAccess.startIfNeeded(demo: demo, direct: settings.direct)
         refreshStatus()
-        if demo || !CommandLine.arguments.contains("--background") { present() }
+        let args = CommandLine.arguments
+        pendingGuide = Onboarding.shouldShow(demo: demo, args: args, completed: guide.completed)
+        if resumed {
+            notify("已启用直接粘贴 · 用 \(shortcutName) 打开历史")
+        } else if !demo && args.contains(PermissionRestart.resumeArgument) {
+            showGuide(accessOnly: true)
+            guide.settingsOpened(false)
+        } else if demo || (!args.contains("--background") && !login) {
+            present()
+        }
         onReady?()
     }
 
     func register() {
         guard !demo else { return }
-        let chosen = shortcut.configure(preferred: settings.shortcut)
-        if !chosen && shortcut.index == 0 && settings.shortcut != GlobalShortcut.pasteIndex {
+        if !stackKey.bind(settings.key("stack")) { notify("连续粘贴快捷键被占用，可在设置中更改") }
+        let chosen =
+            settings.keys["open"].map { shortcut.bind($0) } ?? shortcut.configure(preferred: settings.shortcut)
+        if settings.keys["open"] == nil && !chosen && shortcut.index == 0
+            && settings.shortcut != GlobalShortcut.pasteIndex
+        {
             _ = shortcut.configure(preferred: 0)
         }
+        status?.isVisible = !settings.hideIcon || shortcut.index == 0
         if !chosen { notify("快捷键已占用，请使用\(shortcut.name)") }
     }
 
@@ -144,23 +179,33 @@ final class Controller: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         stopWatchingOutsideClicks()
         timer?.invalidate()
+        timer = nil
         shortcut.stop()
+        stack.stop()
+        stackKey.stop()
         if demo { clipboard.board.releaseGlobally() }
     }
 
     func notify(_ text: String) { toast.show(text, above: strip.visible ? strip.height : 0) }
 
-    func perform(_ work: @escaping @MainActor () async throws -> Void) {
+    @discardableResult func perform(_ work: @escaping @MainActor () async throws -> Void) -> Task<Void, Never> {
         Task {
             do { try await work() } catch { notify(error.localizedDescription) }
         }
     }
 
+    func updatePolling() {
+        guard timer != nil else { return }
+        timer?.invalidate()
+        timer = nil
+        startObserving()
+    }
     func startObserving() {
         guard timer == nil else { return }
         let poll = Timer(
-            timeInterval: 0.14, target: self, selector: #selector(tick), userInfo: nil, repeats: true)
-        poll.tolerance = 0.022
+            timeInterval: stack.active ? 0.055 : 0.14, target: self, selector: #selector(tick), userInfo: nil,
+            repeats: true)
+        poll.tolerance = stack.active ? 0.006 : 0.022
         RunLoop.main.add(poll, forMode: .common)
         timer = poll
     }
@@ -168,7 +213,7 @@ final class Controller: NSObject, NSApplicationDelegate {
     @objc func tick() {
         // Menu bar apps may terminate without a workspace notification. Only
         // retry while the fixed shortcut is missing, never on the normal path.
-        if !demo, settings.shortcut == GlobalShortcut.pasteIndex, shortcut.index == 0,
+        if !demo, settings.keys["open"] == nil, settings.shortcut == GlobalShortcut.pasteIndex, shortcut.index == 0,
             Date() >= nextShortcutCheck
         {
             nextShortcutCheck = Date().addingTimeInterval(1)
@@ -187,6 +232,8 @@ final class Controller: NSObject, NSApplicationDelegate {
             lastCleanup = Date()
             perform { [self] in
                 try await history.call(Request(op: "clean"))
+                lastUndo = nil
+                strip.thumbnails.clear()
                 strip.refresh()
             }
         }
@@ -204,7 +251,11 @@ final class Controller: NSObject, NSApplicationDelegate {
                         demo
                         ? Source(name: "演示", bundle: "local.xsj.MyPaste.fixture")
                         : NSWorkspace.shared.frontmostApplication?.clipSource ?? Source(name: "Mac", bundle: "")
-                    if try await clipboard.poll(front: source) != nil { recorded = true }
+                    let token = stack.active ? stack.session : nil
+                    if let id = try await clipboard.poll(front: source) {
+                        recorded = true
+                        if token == stack.session { try await stack.collect(id) }
+                    }
                     if generation == clipboard.board.changeCount {
                         if generation == clipboard.lastChange || attempt == 2 { break }
                         try await Task.sleep(for: .milliseconds(45))
@@ -215,13 +266,19 @@ final class Controller: NSObject, NSApplicationDelegate {
             }
             if recorded {
                 if settings.sound { NSSound(named: "Pop")?.play() }
-                if !strip.waitingForCapture { strip.refresh(reset: strip.query == Query()) }
+                if !strip.waitingForCapture {
+                    strip.refresh(reset: strip.query == Query() && strip.cursor == 0 && strip.selected.count <= 1)
+                }
             }
             if clipboard.denied { refreshStatus() }
         }
     }
 
     @objc private func statusClick() {
+        if guide.visible {
+            guide.focus()
+            return
+        }
         guard let button = status?.button else { return }
         if NSApp.currentEvent?.type == .rightMouseUp || NSEvent.modifierFlags.contains(.control) {
             mainMenu(at: button)
@@ -240,17 +297,29 @@ final class Controller: NSObject, NSApplicationDelegate {
 
     func present() {
         guard !isSending else { return }
+        if guide.visible {
+            guide.focus()
+            return
+        }
+        if pendingGuide {
+            showGuide()
+            return
+        }
         toast.dismiss()
         destination = demo ? nil : DirectPaste.front()
         refreshStatus()
         if timer != nil { tick() }
         strip.show(height: settings.height, animate: onReady == nil, after: capture)
+        stack.updateKeys()
         // A nonactivating panel can stay key when the user clicks back into
         // the same app. AppKit sends this monitor only other apps' clicks.
         if strip.visible, outsideClickMonitor == nil {
             outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(
                 matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]
             ) { [weak self] _ in
+                #if PANEL_TEST
+                    print("NOTE outside event while panel is open")
+                #endif
                 self?.clickedOutside()
             }
         }
@@ -273,9 +342,21 @@ final class Controller: NSObject, NSApplicationDelegate {
 
     func requestPasteAccess() {
         guard !demo else { return }
-        let target = destination ?? DirectPaste.front()
+        showGuide(accessOnly: true)
+    }
+
+    func showGuide(accessOnly: Bool = false) {
+        guard !isSending, !inspector.isEditing else { return }
+        if guide.visible {
+            guide.focus()
+            return
+        }
+        pendingGuide = false
+        toast.dismiss()
+        if preferences?.visible == true { preferences?.close() }
         dismiss()
-        pasteAccess.request(for: target?.bundleIdentifier)
+        guide.show(accessOnly: accessOnly)
+        stack.updateKeys()
     }
 
     func dismiss() {
@@ -284,9 +365,13 @@ final class Controller: NSObject, NSApplicationDelegate {
         // Closing the inspector normally restores the strip's key focus.
         if inspector.visible { inspector.close() }
         destination = nil
+        stack.updateKeys()
     }
 
     func refreshStatus() {
+        strip.doubleClick = settings.doubleClick
+        strip.bindings = Binding.defaults.merging(settings.keys) { _, new in new }
+        status?.isVisible = demo || !settings.hideIcon || shortcut.index == 0
         let paused = settings.paused
         let icon = paused ? "pause.circle" : "doc.on.clipboard"
         status?.button?.image = NSImage(systemSymbolName: icon, accessibilityDescription: "MyPaste")
@@ -300,7 +385,7 @@ final class Controller: NSObject, NSApplicationDelegate {
         if demo {
             hint = "演示模式 · 独立剪贴板"
         } else if settings.direct, let target, needsDirectPasteAccess {
-            hint = "直接粘贴到 \(target.name) 需要授权"
+            hint = "拖到 \(target.name) 或复制后按 ⌘V"
         } else if settings.direct, let target {
             hint = "\(shortcutName)   粘贴到 \(target.name)"
         } else {
@@ -311,12 +396,15 @@ final class Controller: NSObject, NSApplicationDelegate {
 
     func savePreferences(clean: Bool = false) {
         clipboard.paused = settings.paused
+        stack.updateKeys()
         let current: Settings = settings
         refreshStatus()
         perform { [self] in
             try await history.call(Request(op: "configure", settings: current))
             if clean {
                 try await history.call(Request(op: "clean"))
+                lastUndo = nil
+                strip.thumbnails.clear()
                 strip.refresh()
             }
         }
@@ -334,6 +422,12 @@ final class Controller: NSObject, NSApplicationDelegate {
         case .context(let clips, let view, let event): context(clips, at: view, event: event)
         case .menu(let view): mainMenu(at: view)
         case .filter(let view): filterMenu(at: view)
+        case .stack(let clips): queueClips(clips.map(\.id))
+        case .settings: showPreferences()
+        case .open(let clip): openClip(clip)
+        case .undo: undoLast()
+        case .drop(let move, let board, let folder, let before):
+            drop(move, from: board, into: folder, before: before)
         case .pause: setPause(settings.paused ? 0 : -1)
         case .resized(let height):
             settings.height = height
@@ -355,6 +449,7 @@ final class Controller: NSObject, NSApplicationDelegate {
             mode == .copyFiles
             || (settings.direct && mode == .normal && target?.bundleIdentifier == "com.apple.finder"
                 && clips.allSatisfy { $0.kind == .image })
+        let session = strip.presentation
         let expected = clipboard.board.changeCount
         isSending = true
         perform { [self] in
@@ -369,7 +464,7 @@ final class Controller: NSObject, NSApplicationDelegate {
                 data = original
             }
             guard expected == clipboard.board.changeCount else { throw Failure("剪贴板已变化，请重新选择") }
-            guard strip.visible else { return }
+            guard strip.visible, strip.presentation == session else { return }
             let generation = try clipboard.write(data)
             dismiss()
             if settings.sound { NSSound(named: "Tink")?.play() }
@@ -390,21 +485,24 @@ final class Controller: NSObject, NSApplicationDelegate {
                     notify("已复制，按 ⌘V 粘贴")
                 }
             case .needsAccess:
-                if let id = target?.bundleIdentifier {
-                    _ = DirectPaste.authorized(id, prompt: true)
+                if !shownAccessHint {
+                    shownAccessHint = true
+                    toast.show("已复制，按 ⌘V 粘贴。可开启所有 App 直接粘贴", needsAccess: true)
+                } else {
+                    notify("已复制，按 ⌘V 粘贴")
                 }
-                let name = target?.localizedName ?? "原应用"
-                toast.show("已复制，按 ⌘V 粘贴。自动粘贴到\(name)需要授权", needsAccess: true)
             case .noTarget: notify("没有找到原应用，已复制，请按 ⌘V 粘贴")
             case .unavailable: notify("已复制，无法发送粘贴按键，请按 ⌘V")
             case .lostFocus: notify("目标已切换，已复制到剪贴板")
             case .changed: notify("剪贴板已变化，未自动粘贴")
             }
-            if result != .changed { try await history.call(Request(op: "promote", ids: ids)) }
+            if result == .requested || result == .manual {
+                try await history.call(Request(op: "promote", ids: ids))
+            }
         }
     }
 
-    private func deliver(to target: NSRunningApplication?, generation: Int) async -> DirectPaste.Delivery {
+    func deliver(to target: NSRunningApplication?, generation: Int) async -> DirectPaste.Delivery {
         #if PANEL_TEST
             if let testDelivery { return await testDelivery(generation, clipboard.board) }
         #endif
@@ -416,19 +514,18 @@ final class Controller: NSObject, NSApplicationDelegate {
         guard !inspector.visible else { return }
         strip.locked = true
         let board = strip.query.board
+        let session = strip.presentation
         perform { [self] in
             do {
                 let data: ClipData
                 if let clip { data = try await history.read([clip.id]) } else { data = [] }
-                guard strip.visible else {
-                    strip.locked = false
-                    return
-                }
+                guard strip.visible, strip.presentation == session, !inspector.visible else { return }
                 inspector.show(
-                    clip: clip, data: data, editing: editing, above: strip.window,
+                    clip: clip, data: data, editing: editing, above: strip.window, cache: strip.thumbnails,
                     cancel: { [weak self] in
                         guard let self else { return }
                         strip.locked = false
+                        strip.refreshPreview(clip?.id)
                         if strip.visible { strip.window.makeKeyAndOrderFront(nil) }
                     },
                     save: { [weak self] data in
@@ -436,6 +533,7 @@ final class Controller: NSObject, NSApplicationDelegate {
                         let request =
                             clip.map { Request(op: "edit", id: $0.id) } ?? Request(op: "new", board: board)
                         try await history.call(request, data: data)
+                        if let clip { strip.thumbnails.remove(clip.id) }
                         strip.refresh(reset: clip == nil)
                     },
                     paste: { [weak self] in

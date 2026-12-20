@@ -56,6 +56,9 @@ pub struct Settings {
     pub height: f64,
     pub shortcut: usize,
     pub sound: bool,
+    pub double_click: bool,
+    pub hide_icon: bool,
+    pub keys: BTreeMap<String, u32>,
 }
 
 impl Default for Settings {
@@ -69,6 +72,9 @@ impl Default for Settings {
             height: 332.,
             shortcut: 1, // ⇧⌘V, matching Paste's activation shortcut
             sound: false,
+            double_click: false,
+            hide_icon: false,
+            keys: BTreeMap::new(),
         }
     }
 }
@@ -317,7 +323,17 @@ impl Payload {
         if payloads.len() == 1 && !plain {
             return Ok(payloads.remove(0));
         }
-        if plain || payloads.iter().all(|v| v.describe().0.textual()) {
+        // Keep rich parts intact. The AppKit bridge combines attributed strings.
+        if plain
+            || payloads.iter().all(|v| {
+                v.describe().0.textual()
+                    && v.0.iter().all(|p| {
+                        ![RTF, HTML, "com.apple.flat-rtfd"]
+                            .iter()
+                            .any(|k| p.contains_key(*k))
+                    })
+            })
+        {
             if let Some(texts) = payloads.iter().map(Self::plain).collect::<Option<Vec<_>>>() {
                 let result = Self::text(&texts.join("\n"));
                 result.validate()?;

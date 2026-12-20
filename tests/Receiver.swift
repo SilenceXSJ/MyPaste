@@ -23,7 +23,7 @@ final class Receiver: NSObject, NSApplicationDelegate {
     override init() {
         guard
             CommandLine.arguments.count == 2
-                || (CommandLine.arguments.count == 3 && CommandLine.arguments[2] == "--click")
+                || (CommandLine.arguments.count == 3 && ["--click", "--stack"].contains(CommandLine.arguments[2]))
         else { exit(2) }
         board = NSPasteboard(name: .init(CommandLine.arguments[1]))
         super.init()
@@ -44,7 +44,13 @@ final class Receiver: NSObject, NSApplicationDelegate {
             } else if gotDown {
                 gotDown = false
                 count += 1
-                if count == 1 {
+                if CommandLine.arguments.last == "--stack" {
+                    let expected = ["甲", "乙", "乙", "丙\n丁"]
+                    guard count <= expected.count, view.string == expected[count - 1] else { exit(8) }
+                    print("stack-\(count)")
+                    fflush(nil)
+                    if count == expected.count { exit(0) }
+                } else if count == 1 {
                     guard view.string == "MyPaste 接收测试" else { exit(5) }
                     print("text-ok")
                     fflush(nil)

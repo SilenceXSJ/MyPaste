@@ -81,6 +81,15 @@ enum Request {
         offset: usize,
     },
     Boards,
+    Sources,
+    Cards {
+        ids: Vec<Id>,
+    },
+    Reorder {
+        ids: Vec<Id>,
+        board: Option<Id>,
+        before: Option<Id>,
+    },
     SetBoard {
         id: Option<Id>,
         name: String,
@@ -96,6 +105,7 @@ enum Request {
     Delete {
         ids: Vec<Id>,
     },
+    Restore,
     Clear,
     Clean,
 }
@@ -141,7 +151,7 @@ fn execute(store: &mut Store, req: Request, raw: &[Bytes]) -> Result<(Value, Vec
     match req {
         Request::Settings => result = json!({"settings":store.settings()?}),
         Request::Configure { mut settings } => {
-            settings.height = settings.height.clamp(234., 480.);
+            settings.height = settings.height.clamp(164., 480.);
             ensure!(
                 [1, 7, 30, 90, 365, 0].contains(&settings.days),
                 "无效的保留时间"
@@ -204,15 +214,29 @@ fn execute(store: &mut Store, req: Request, raw: &[Bytes]) -> Result<(Value, Vec
                 .take(PAGE)
                 .map(|&id| store.card(id))
                 .collect::<Result<Vec<_>>>()?;
+            // Avoid converting thousands of IDs to decimal strings and back.
+            // Both ends of this process-local ABI use native-endian Int64.
             result = json!({"cards":cards,"count":ids.len()});
+            buffers.push(ids.into_iter().flat_map(Id::to_ne_bytes).collect());
         }
-        Request::Boards => result = json!({"boards":store.boards()?,"sources":store.sources()?}),
+        Request::Boards => result = json!({"boards":store.boards()?}),
+        Request::Sources => result = json!({"sources":store.sources()?}),
+        Request::Cards { ids } => {
+            ensure!(ids.len() <= MAX_ITEMS, "单页过大");
+            let cards = ids
+                .into_iter()
+                .map(|id| store.card(id))
+                .collect::<Result<Vec<_>>>()?;
+            result = json!({"cards":cards});
+        }
+        Request::Reorder { ids, board, before } => store.reorder(&ids, board, before)?,
         Request::SetBoard { id, name, color } => {
             result = json!({"id":store.put_board(id,&name,color)?})
         }
         Request::RemoveBoard { id } => store.remove_board(id)?,
         Request::Pin { ids, board } => store.pin(&ids, board)?,
-        Request::Delete { ids } => store.delete(&ids)?,
+        Request::Delete { ids } => result = json!({"allowed":store.delete(&ids)?}),
+        Request::Restore => store.restore()?,
         Request::Clear => {
             store.expire(i64::MAX)?;
         }
@@ -225,6 +249,34 @@ fn execute(store: &mut Store, req: Request, raw: &[Bytes]) -> Result<(Value, Vec
 
 // SAFETY contract for all symbols is defined in bridge/MyPaste.h. No Swift
 // buffer or request pointer is stored in a reply, nor in the database handle.
+// AppKit invalidates a drag pasteboard at the end of the callback. Use a
+// snapshot of preferences to check its metadata before asking for any data.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mp_drop_allowed(json: *const c_char) -> bool {
+    #[derive(Deserialize)]
+    struct DropCheck {
+        settings: Settings,
+        source: Source,
+        front: String,
+        types: Vec<Vec<String>>,
+    }
+    if json.is_null() {
+        return false;
+    }
+    catch_unwind(|| {
+        let bytes = unsafe { CStr::from_ptr(json) }.to_bytes();
+        serde_json::from_slice::<DropCheck>(bytes).is_ok_and(|check| {
+            allowed(
+                &check.settings,
+                &check.source,
+                &check.front,
+                &check.types.concat(),
+            )
+        })
+    })
+    .unwrap_or(false)
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mp_open(root: *const c_char, error: *mut *mut Reply) -> *mut Store {
     let result = catch_unwind(|| -> Result<Store> {

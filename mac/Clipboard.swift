@@ -167,6 +167,11 @@ final class Clipboard {
         if attempts >= 3 { lastChange = change }
     }
 
+    static func dropContents(_ board: NSPasteboard) throws -> ClipData {
+        let items = board.pasteboardItems ?? []
+        guard !items.isEmpty, items.count <= 512 else { throw Failure("无法读取拖入的项目") }
+        return try contents(items, on: board)
+    }
     private static func contents(_ items: [NSPasteboardItem], on board: NSPasteboard) throws -> ClipData {
         var total = 0
         var result: ClipData = []
@@ -202,9 +207,7 @@ final class Clipboard {
                         try add(type, item.data(forType: type))
                     }
                     if part[Formats.text] == nil {
-                        if let rtf = part[NSPasteboard.PasteboardType.rtf.rawValue],
-                            let string = NSAttributedString(rtf: rtf, documentAttributes: nil)?.string
-                        {
+                        if let string = Rich.styled(part)?.string {
                             try add(.string, Data(string.utf8))
                         } else if types.contains(.color), let c = NSColor(from: board)?.usingColorSpace(.sRGB) {
                             let hex = String(

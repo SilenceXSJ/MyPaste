@@ -17,13 +17,24 @@ enum PanelTest {
     }
 
     static func render(_ strip: Strip, name: String) throws {
-        let v = strip.root
+        try renderView(strip.root, name: name)
+    }
+    static func renderView(_ v: NSView, name: String) throws {
         v.layoutSubtreeIfNeeded()
         v.displayIfNeeded()
         guard let bitmap = v.bitmapImageRepForCachingDisplay(in: v.bounds) else {
             throw Failure("cannot create view bitmap")
         }
         v.cacheDisplay(in: v.bounds, to: bitmap)
+        if let graphics = NSGraphicsContext(bitmapImageRep: bitmap) {
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = graphics
+            v.effectiveAppearance.performAsCurrentDrawingAppearance {
+                NSColor.windowBackgroundColor.setFill()
+                v.bounds.fill(using: .destinationOver)
+            }
+            NSGraphicsContext.restoreGraphicsState()
+        }
         guard let bytes = bitmap.representation(using: .png, properties: [:]) else {
             throw Failure("cannot encode view bitmap")
         }
@@ -48,6 +59,9 @@ enum PanelTest {
             NSApp.terminate(nil)
         } catch {
             print(error.localizedDescription)
+            print(
+                "NOTE visible", c.strip.visible, "key window", c.strip.window.isKeyWindow, "count", c.strip.count,
+                "inspector", c.inspector.visible)
             c.shortcut.stop()
             exit(1)
         }
@@ -64,12 +78,11 @@ enum PanelTest {
         try check(s.selected.first?.kind == .link, "first card selected")
         try check(DirectPaste.targetKey != nil, "macOS 27.3 scoped AX key resolved")
         let ask = PasteAuthorization.shouldAskAtLaunch
-        try check(ask(false, true, true, false, false), "installed first launch requests paste permission")
-        try check(!ask(false, true, true, true, false), "normal relaunch does not prompt repeatedly")
-        try check(ask(false, true, true, true, true), "explicit installer request is supported")
-        try check(!ask(true, true, true, false, true), "demo never requests permission")
-        try check(!ask(false, false, true, false, true), "copy-only preference skips permission requests")
-        try check(!ask(false, true, false, false, true), "uninstalled build never prompts on launch")
+        try check(!ask(false, true, true, false), "ordinary launch never opens system settings")
+        try check(!ask(true, true, true, true), "demo never prompts")
+        try check(!ask(false, false, true, true), "manual mode never prompts")
+        try check(!ask(false, true, false, true), "uninstalled build skips automatic request")
+        try check(ask(false, true, true, true), "explicit installed request remains available")
         let hotkey = GlobalShortcut()
         let preferred = c.settings.shortcut
         try check(
@@ -110,8 +123,18 @@ enum PanelTest {
             print("SKIP ⇧⌘V registration test while in use by another application")
         }
         hotkey.stop()
+        try await exerciseHotkeys(c)
         try await Task.sleep(for: .milliseconds(180))
         try render(s, name: "strip")
+        c.dismiss()
+        c.settings.height = 186
+        c.present()
+        try await wait("compact demo") { s.shownCells.contains { $0.preview != nil } }
+        try render(s, name: "compact-demo")
+        c.dismiss()
+        c.settings.height = 332
+        c.present()
+        try await wait("large demo again") { s.window.isKeyWindow && s.clips.count == 7 }
         try key(kVK_RightArrow, "\u{f703}", s)
         try check(s.current?.kind == .image, "right arrow selects image")
         try key(kVK_Space, " ", s)
@@ -159,6 +182,8 @@ enum PanelTest {
         try key(kVK_ANSI_F, "f", s, .command)
         s.field.stringValue = "图片"
         s.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: s.field))
+        try key(kVK_Return, "\r", s)
+        try check(s.visible && s.field.currentEditor() == nil, "first Return selects results without pasting")
         try key(kVK_Return, "\r", s)
         try await wait("paste on immediate Return") { !c.isSending && !s.visible }
         try check(c.clipboard.board.data(forType: .png) == source, "Return during debounce waits for correct image")
@@ -218,6 +243,8 @@ enum PanelTest {
             board.data(forType: .png) == source && board.types?.contains(Formats.local) == true,
             "immediate Return pastes latest image before next timer tick")
         try await clickDelivery(c, png: source)
+        try await advanced(c)
+        try await onboarding(c)
     }
 
     static func outsideClicks(_ c: Controller) async throws {
@@ -324,6 +351,14 @@ enum PanelTest {
         try check(
             requested == 1 && board.string(forType: .string) == text,
             "one click requests paste and keeps content without access")
+        try check(c.toast.showingAccessHint, "first denied paste offers opt-in from the toast")
+        c.present()
+        try await wait("next fallback cards") { !s.shownCells.isEmpty }
+        try click(s.shownCells[0])
+        try await wait("second fallback") { !s.visible && !c.isSending }
+        try check(
+            requested == 2 && !c.toast.showingAccessHint && board.string(forType: .string) == text,
+            "second denied paste stays manual without repeated global authorization hint")
         c.testDelivery = nil
         guard CGPreflightPostEventAccess() else {
             print("SKIP test host lacks permission to post to the isolated child")

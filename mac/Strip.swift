@@ -14,6 +14,11 @@ enum Command {
     case menu(NSView)
     case filter(NSView)
     case pause
+    case settings
+    case open(Clip)
+    case stack([Clip])
+    case undo
+    case drop(LocalDrag?, NSPasteboard, ClipID?, ClipID?)
     case resized(CGFloat)
     case dismiss
     case error(String)
@@ -109,27 +114,40 @@ final class Strip: NSObject, NSWindowDelegate, NSSearchFieldDelegate {
     private let search = NSSearchField()
     private let magnify = Tool("magnifyingglass", tip: "搜索  ⌘F")
     private let filter = Tool("line.3.horizontal.decrease.circle", tip: "按类型、来源和时间筛选")
+    private let overflow = Tool("chevron.down.circle", tip: "全部分类")
     private let create = Tool("plus", tip: "新建分类  ⇧⌘N")
     private let more = Tool("ellipsis", tip: "菜单与设置")
     private let pause = Tool("pause.circle", tip: "暂停记录")
     private let empty = EmptyView()
     private var tabs: [Tool] = []
     private(set) var boards: [Board] = []
-    private let history: History
+    let history: History
     var onCommand: ((Command) -> Void)?
     var locked = false
     private var selection: Set<Int> = []
     private(set) var cursor = 0
     private var anchor = 0
-    private(set) var clips: [Clip] = []
+    private var order: [ClipID] = []
+    private var loaded: [Int: Clip] = [:]
+    private var pages: [Int: Task<Void, Never>] = [:]
+    var clips: [Clip] { loaded.keys.sorted().compactMap { loaded[$0] } }
+    var doubleClick = false
+    var bindings = Binding.defaults
+    var stackSelection: [Clip] { pendingQuery ? [] : selected }
+    let thumbnails = Thumbnails()
+    var onDragEnd: (() -> Void)?
+    var droppingInside = false
+    func itemID(at index: Int) -> ClipID? { order.indices.contains(index) ? order[index] : nil }
+    func nextID(_ i: Int) -> ClipID? { order.indices.contains(i + 1) ? order[i + 1] : nil }
+    var dragEnabled = true
     private(set) var count = 0
     private(set) var query = Query()
     private var cells: [Int: ClipCard] = [:]
-    private var fetching = false
     private var pendingQuery = false
+    private var pendingEnd: Bool?
     private var pendingPaste: (Int?, PasteMode)?
-    private var selectEverything = false
     private var revision = 0
+    private(set) var presentation = 0
     private var searchMode = false
     private var numbers = false
     private var shortcutName = ""
@@ -142,8 +160,11 @@ final class Strip: NSObject, NSWindowDelegate, NSSearchFieldDelegate {
     private var startup = false
     var visible: Bool { window.isVisible }
     var height: CGFloat { window.frame.height }
-    var selected: [Clip] { selection.sorted().compactMap { clips.indices.contains($0) ? clips[$0] : nil } }
-    var current: Clip? { clips.indices.contains(cursor) ? clips[cursor] : nil }
+    var selected: [Clip] {
+        let result = selection.sorted().compactMap { loaded[$0] }
+        return result.count == selection.count ? result : []
+    }
+    var current: Clip? { loaded[cursor] }
     var innerCard: CGFloat { floor(scroll.frame.height - 26) }
     var stride: CGFloat { innerCard + 20 }
     var shownCells: [ClipCard] { cells.keys.sorted().compactMap { cells[$0] } }
@@ -172,7 +193,9 @@ final class Strip: NSObject, NSWindowDelegate, NSSearchFieldDelegate {
         window.contentView = base
         root.wantsLayer = true
         base.addSubview(root)
-        for element in [scroll, empty, hint, magnify, filter, create, more, pause, search, resize] as [NSView] {
+        for element in [scroll, empty, hint, magnify, filter, create, overflow, more, pause, search, resize]
+            as [NSView]
+        {
             root.addSubview(element)
         }
         scroll.drawsBackground = false
@@ -196,6 +219,7 @@ final class Strip: NSObject, NSWindowDelegate, NSSearchFieldDelegate {
         search.isHidden = true
         magnify.action = { [weak self] in self?.toggleSearch() }
         filter.action = { [weak self] in if let self { onCommand?(.filter(filter)) } }
+        overflow.action = { [weak self] in self?.showBoardMenu() }
         create.action = { [weak self] in self?.onCommand?(.addBoard) }
         more.action = { [weak self] in if let self { onCommand?(.menu(more)) } }
         pause.action = { [weak self] in self?.onCommand?(.pause) }
@@ -206,7 +230,7 @@ final class Strip: NSObject, NSWindowDelegate, NSSearchFieldDelegate {
                 return
             }
             var frame = window.frame
-            frame.size.height = min(480, max(234, round(h)))
+            frame.size.height = min(480, max(164, round(h)))
             window.setFrame(frame, display: false)
             layout()
             revealSelection()
@@ -214,7 +238,10 @@ final class Strip: NSObject, NSWindowDelegate, NSSearchFieldDelegate {
         window.keyAction = { [weak self] in self?.handle($0) ?? false }
         window.flags = { [weak self] flags in
             guard let self else { return }
-            numbers = flags.contains(.command)
+            let mask = bindings["quick"] ?? Binding.command
+            numbers = flags.contains(
+                mask == Binding.shift
+                    ? .shift : mask == Binding.option ? .option : mask == Binding.control ? .control : .command)
             for cell in cells.values { cell.numbers = numbers }
         }
     }
@@ -248,6 +275,7 @@ final class Strip: NSObject, NSWindowDelegate, NSSearchFieldDelegate {
 
     func show(height: CGFloat, animate: Bool = true, after capture: Task<Void, Never>? = nil) {
         guard let screen = NSScreen.underPointer else { return }
+        presentation += 1
         openingCapture = capture
         request?.cancel()
         revision += 1
@@ -258,11 +286,11 @@ final class Strip: NSObject, NSWindowDelegate, NSSearchFieldDelegate {
         anchor = 0
         selection.removeAll()
         numbers = false
-        clips = []
+        clearPages()
         count = 0
         removeCells()
         let frame = screen.visibleFrame
-        let size = NSSize(width: frame.width, height: min(480, max(234, height)))
+        let size = NSSize(width: frame.width, height: min(480, max(164, height)))
         window.setFrame(NSRect(origin: frame.origin, size: size), display: false)
         root.frame = NSRect(origin: .zero, size: size)
         rebuildTabs()
@@ -284,15 +312,15 @@ final class Strip: NSObject, NSWindowDelegate, NSSearchFieldDelegate {
     }
 
     func hide() {
+        presentation += 1
         revision += 1
         request?.cancel()
         openingCapture = nil
         window.orderOut(nil)
         pendingQuery = false
         pendingPaste = nil
-        selectEverything = false
         removeCells()
-        clips.removeAll()
+        clearPages()
         count = 0
         selection.removeAll()
         query = Query()
@@ -301,12 +329,26 @@ final class Strip: NSObject, NSWindowDelegate, NSSearchFieldDelegate {
     }
 
     func windowDidResignKey(_ notification: Notification) {
+        let token = presentation
         Task { [weak self] in
-            guard let self, visible, !locked, !window.isKeyWindow,
+            guard let self, token == presentation, visible, !locked, !window.isKeyWindow,
                 NSApp.modalWindow == nil
             else { return }
+            #if PANEL_TEST
+                print("NOTE panel lost key window")
+            #endif
             onCommand?(.dismiss)
         }
+    }
+
+    private func showBoardMenu() {
+        let menu = NSMenu()
+        for board in boards {
+            menu.option(board.name, checked: board.id == query.board) { [weak self] in self?.chooseBoard(board.id) }
+        }
+        locked = true
+        defer { locked = false }
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: overflow.bounds.height + 4), in: overflow)
     }
 
     private func layout() {
@@ -320,8 +362,20 @@ final class Strip: NSObject, NSWindowDelegate, NSSearchFieldDelegate {
         empty.frame = scroll.frame.insetBy(dx: 0, dy: 5)
         more.frame = .init(x: w - 48, y: ty, width: 31, height: 29)
         pause.frame = .init(x: w - 84, y: ty, width: 31, height: 29)
-        let controls: [Tool] = [magnify] + tabs + [create]
-        let total = controls.reduce(CGFloat(0)) { $0 + $1.preferredWidth + 6 } - 6
+        var controls: [Tool] = [magnify] + tabs + [create]
+        var total = controls.reduce(CGFloat(0)) { $0 + $1.preferredWidth + 6 } - 6
+        overflow.isHidden = true
+        for tab in tabs { tab.isHidden = true }
+        if total > w - 190 && tabs.count > 2 {
+            total += overflow.preferredWidth + 6
+            // Keep History and the active board visible, with access to all others.
+            for tab in tabs.dropFirst().reversed() where !tab.selected {
+                guard total > w - 190 else { break }
+                total -= tab.preferredWidth + 6
+                controls.removeAll { $0 === tab }
+            }
+            controls.insert(overflow, at: controls.count - 1)
+        }
         let full = min(w - 190, total)
         var x = round((w - full) / 2)
         if searchMode {
@@ -361,6 +415,7 @@ final class Strip: NSObject, NSWindowDelegate, NSSearchFieldDelegate {
             item.menuAction = { [weak self, weak item] event in
                 if let item { self?.onCommand?(.boardMenu(board, item, event)) }
             }
+            connectBoard(item, board: board)
             tabs.append(item)
         }
         for tab in tabs { root.addSubview(tab) }
@@ -396,9 +451,11 @@ final class Strip: NSObject, NSWindowDelegate, NSSearchFieldDelegate {
     }
 
     func filterBy(_ new: Query) {
+        let changedBoard = query.board != new.board
         query = new
+        search.stringValue = new.text
         searchMode = true
-        layout()
+        if changedBoard { rebuildTabs() } else { layout() }
         window.makeFirstResponder(root)
         refresh(reset: true)
     }
@@ -413,11 +470,13 @@ final class Strip: NSObject, NSWindowDelegate, NSSearchFieldDelegate {
         revision += 1
         let token = revision
         pendingQuery = true
+        pendingEnd = nil
         pendingPaste = nil
-        selectEverything = false
-        let oldID = reset ? nil : current?.id
+        let oldID = !reset && order.indices.contains(cursor) ? order[cursor] : nil
+        let kept: Set<ClipID> =
+            reset ? [] : Set(selection.compactMap { order.indices.contains($0) ? order[$0] : nil })
+        let oldAnchor = !reset && order.indices.contains(anchor) ? order[anchor] : nil
         request?.cancel()
-        fetching = true
         request = Task { [weak self] in
             guard let self else { return }
             do {
@@ -438,20 +497,25 @@ final class Strip: NSObject, NSWindowDelegate, NSSearchFieldDelegate {
                 }
                 let response = try await history.call(Request(op: "list", query: query, offset: 0))
                 guard !Task.isCancelled, token == revision else { return }
-                let oldCursor = cursor
                 removeCells()
-                clips = response.cards ?? []
-                count = response.count ?? 0
+                clearPages()
+                order = response.order ?? []
+                count = order.count
+                for (i, clip) in (response.cards ?? []).enumerated() { loaded[i] = clip }
                 startup = false
                 pendingQuery = false
-                if reset {
-                    cursor = 0
-                } else {
-                    cursor = clips.firstIndex(where: { $0.id == oldID }) ?? min(oldCursor, max(0, clips.count - 1))
+                cursor = reset ? 0 : order.firstIndex(where: { $0 == oldID }) ?? min(cursor, max(0, count - 1))
+                selection = kept.isEmpty ? [] : Set(order.indices.filter { kept.contains(order[$0]) })
+                if selection.isEmpty && count > 0 { selection = [cursor] }
+                if !selection.contains(cursor), let first = selection.min() { cursor = first }
+                anchor = oldAnchor.flatMap { order.firstIndex(of: $0) } ?? cursor
+                if let pendingEnd {
+                    cursor = pendingEnd ? max(0, count - 1) : 0
+                    selection = count > 0 ? [cursor] : []
+                    anchor = cursor
+                    self.pendingEnd = nil
                 }
-                anchor = cursor
-                selection = clips.isEmpty ? [] : [cursor]
-                fetching = false
+                for i in selection where loaded[i] == nil { loadPage(i) }
                 if reset { scroll.jump(0) }
                 adjustCanvas()
                 revealSelection()
@@ -463,44 +527,59 @@ final class Strip: NSObject, NSWindowDelegate, NSSearchFieldDelegate {
                 }
             } catch {
                 guard token == revision, !Task.isCancelled else { return }
-                fetching = false
                 pendingQuery = false
                 pendingPaste = nil
-                selectEverything = false
+                pendingEnd = nil
+                removeCells()
+                clearPages()
+                selection.removeAll()
+                count = 0
+                startup = false
+                adjustCanvas()
+                status()
+                emptyState()
                 onCommand?(.error(error.localizedDescription))
             }
         }
     }
 
-    private func moreCards() {
-        guard !fetching, clips.count < count else { return }
+    private func clearPages() {
+        for job in pages.values { job.cancel() }
+        pages.removeAll()
+        loaded.removeAll()
+        order.removeAll()
+    }
+
+    // Keep the order snapshot for navigation, materialize only touched pages.
+    private func loadPage(_ index: Int) {
+        guard order.indices.contains(index), loaded[index] == nil, !pendingQuery else { return }
+        let base = index / 96 * 96
+        guard pages[base] == nil else { return }
+        let ids = Array(order.dropFirst(base).prefix(96))
         let token = revision
-        fetching = true
-        request = Task { [weak self] in
+        pages[base] = Task { [weak self] in
             guard let self else { return }
             do {
-                let page = try await history.call(Request(op: "list", query: query, offset: clips.count))
-                guard token == revision, !Task.isCancelled else { return }
-                let ids = Set(clips.map(\.id))
-                let new = (page.cards ?? []).filter { !ids.contains($0.id) }
-                clips.append(contentsOf: new)
-                count = new.isEmpty ? clips.count : page.count ?? clips.count
-                fetching = false
-                adjustCanvas()
-                if selectEverything { selectAllCards() }
+                let response = try await history.call(Request(op: "cards", ids: ids))
+                guard !Task.isCancelled, token == revision else { return }
+                pages[base] = nil
+                for (i, card) in (response.cards ?? []).enumerated() { loaded[base + i] = card }
+                scrolled()
+                if let (number, mode) = pendingPaste, !selected.isEmpty {
+                    pendingPaste = nil
+                    send(mode, at: number)
+                }
             } catch {
                 guard token == revision, !Task.isCancelled else { return }
-                fetching = false
-                pendingQuery = false
+                pages[base] = nil
                 pendingPaste = nil
-                selectEverything = false
                 onCommand?(.error(error.localizedDescription))
             }
         }
     }
 
     private func emptyState() {
-        empty.isHidden = !clips.isEmpty || startup
+        empty.isHidden = !order.isEmpty || startup
         guard !empty.isHidden else { return }
         if query.searching {
             empty.set("magnifyingglass", "没有找到匹配的内容", "换一个关键词，或按 Esc 清除筛选")
@@ -518,7 +597,7 @@ final class Strip: NSObject, NSWindowDelegate, NSSearchFieldDelegate {
     }
 
     private func adjustCanvas() {
-        let w = max(scroll.contentSize.width, CGFloat(clips.count) * stride + 24)
+        let w = max(scroll.contentSize.width, CGFloat(count) * stride + 24)
         canvas.frame = .init(x: 0, y: 0, width: w, height: scroll.contentSize.height)
         scrolled()
     }
@@ -532,10 +611,10 @@ final class Strip: NSObject, NSWindowDelegate, NSSearchFieldDelegate {
     }
 
     @objc private func scrolled() {
-        guard !clips.isEmpty, stride > 30 else { return }
+        guard !order.isEmpty, stride > 30 else { return }
         let area = scroll.contentView.bounds
         let start = max(0, Int(area.minX / stride) - 1)
-        let end = min(clips.count, Int(area.maxX / stride) + 3)
+        let end = min(count, Int(area.maxX / stride) + 3)
         guard start < end else { return }
         let range = start..<end
         for i in Array(cells.keys) where !range.contains(i) {
@@ -544,31 +623,38 @@ final class Strip: NSObject, NSWindowDelegate, NSSearchFieldDelegate {
             view?.removeFromSuperview()
         }
         for i in range {
-            let item = cells[i] ?? makeCell(i)
+            guard let clip = loaded[i] else {
+                loadPage(i)
+                continue
+            }
+            let item = cells[i] ?? makeCell(i, clip: clip)
             item.frame = NSRect(x: 17 + CGFloat(i) * stride, y: 1, width: innerCard + 10, height: innerCard + 10)
             item.selected = selection.contains(i)
         }
-        if end >= clips.count - 8 { moreCards() }
+        if end < count { loadPage(min(end + 6, count - 1)) }
     }
 
-    private func makeCell(_ i: Int) -> ClipCard {
-        let clip = clips[i]
+    private func makeCell(_ i: Int, clip: Clip) -> ClipCard {
         let item = ClipCard(frame: .zero)
         item.clip = clip
+        item.doubleClick = doubleClick
         item.number = i + 1
         item.numbers = numbers
         item.setAccessibilityElement(true)
         item.setAccessibilityRole(.button)
         item.setAccessibilityLabel("\(clip.heading)，\(clip.source.name)，\(clip.detail)")
-        item.toolTip = "\(clip.source.name) · \(clip.detail)   单击粘贴，⌘ 点按多选，空格预览"
+        item.toolTip = "\(clip.source.name) · \(clip.detail)   \(doubleClick ? "双击":"单击")粘贴，⌘ 点按多选，空格预览"
+        item.quickLabel = Binding.symbols(bindings["quick"] ?? Binding.command)
         item.pick = { [weak self, weak item] e in
             guard let self, let item, visible, !locked, !pendingQuery, cells[i] === item,
-                clips.indices.contains(i), clips[i].id == clip.id
+                order.indices.contains(i), order[i] == clip.id
             else { return }
             window.makeFirstResponder(root)
             let shift = e.modifierFlags.contains(.shift)
             let command = e.modifierFlags.contains(.command)
-            if shift && e.clickCount == 2 {
+            if doubleClick && !command && !shift && e.clickCount == 1 {
+                select(i)
+            } else if shift && e.clickCount == 2 {
                 send(.plain, at: i)
             } else if command || shift {
                 select(i, range: shift, toggle: command)
@@ -581,26 +667,41 @@ final class Strip: NSObject, NSWindowDelegate, NSSearchFieldDelegate {
             send(.normal, at: i)
         }
         item.openMenu = { [weak self, weak item] event in
-            guard let self, let item else { return }
+            guard let self, let item, !pendingQuery, cells[i] === item else { return }
             if !selection.contains(i) { select(i) }
             onCommand?(.context(selected, item, event))
         }
         cells[i] = item
         canvas.addSubview(item)
+        connectDrag(item, index: i)
         if clip.kind.isImage {
-            item.previewJob = Task { [weak item, history] in
-                let thumbnail = try? await ImagePreview.load(id: clip.id, store: history, limit: 700)
+            item.previewJob = Task { [weak item, history, thumbnails] in
+                let thumbnail = try? await thumbnails.obtain(clip, history: history)
                 guard !Task.isCancelled, let item else { return }
                 item.preview = thumbnail
                 item.displayFailure = thumbnail == nil
             }
         }
+        if clip.kind == .files || clip.kind == .rich || clip.kind == .link {
+            item.loadExtra(history, cache: thumbnails)
+        }
         return item
     }
 
+    func refreshPreview(_ id: ClipID?) {
+        guard let id, let cell = cells.values.first(where: { $0.clip.id == id }), cell.clip.kind == .link else {
+            return
+        }
+        cell.loadExtra(history, cache: thumbnails)
+    }
     func select(_ index: Int, range: Bool = false, toggle: Bool = false) {
-        guard clips.indices.contains(index) else { return }
-        selectEverything = false
+        guard order.indices.contains(index) else { return }
+        guard !range || abs(anchor - index) < 512, !toggle || selection.count < 512 || selection.contains(index)
+        else {
+            onCommand?(.error("一次最多选取 512 项"))
+            return
+        }
+        pendingPaste = nil
         cursor = index
         if range {
             selection = Set(min(anchor, index)...max(anchor, index))
@@ -616,13 +717,14 @@ final class Strip: NSObject, NSWindowDelegate, NSSearchFieldDelegate {
             selection = [index]
             anchor = index
         }
+        for i in selection where loaded[i] == nil { loadPage(i) }
         revealSelection()
         for (i, c) in cells { c.selected = selection.contains(i) }
         status()
     }
 
     private func revealSelection() {
-        guard clips.indices.contains(cursor) else { return }
+        guard order.indices.contains(cursor) else { return }
         let left = CGFloat(cursor) * stride
         let right = left + stride + 24
         let frame = scroll.contentView.bounds
@@ -635,31 +737,26 @@ final class Strip: NSObject, NSWindowDelegate, NSSearchFieldDelegate {
             onCommand?(.error("一次最多选取 512 项，请先搜索或筛选"))
             return
         }
-        if clips.count < count {
-            selectEverything = true
-            moreCards()
-            return
-        }
-        selectEverything = false
-        selection = Set(clips.indices)
+        selection = Set(order.indices)
+        for i in selection where loaded[i] == nil { loadPage(i) }
         for cell in cells.values { cell.selected = true }
         status()
-        if let (number, mode) = pendingPaste {
-            pendingPaste = nil
-            send(mode, at: number)
-        }
     }
 
     private func send(_ mode: PasteMode, at index: Int? = nil) {
         // Return can precede the debounced search result. Wait for its exact
         // generation rather than pasting a selection from the previous query.
-        if pendingQuery || selectEverything {
+        if pendingQuery {
             pendingPaste = (index, mode)
             return
         }
         if let index {
-            guard clips.indices.contains(index) else { return }
+            guard order.indices.contains(index) else { return }
             select(index)
+        }
+        if !selection.isEmpty, selected.isEmpty {
+            pendingPaste = (nil, mode)
+            return
         }
         if !selected.isEmpty { onCommand?(.send(selected, mode)) }
     }
@@ -688,12 +785,22 @@ final class Strip: NSObject, NSWindowDelegate, NSSearchFieldDelegate {
             if !searchMode { toggleSearch() } else { window.makeFirstResponder(editing == nil ? search : root) }
             return true
         }
+        let chord = Binding.value(e)
+        let flags = chord & ~255
+        let plain = bindings["plain"] ?? Binding.shift
+        let quick = bindings["quick"] ?? Binding.command
         if code == kVK_Return || code == kVK_ANSI_KeypadEnter {
-            if !e.isARepeat { send(shift ? .plain : .normal) }
+            if editing != nil && flags == 0 {
+                window.makeFirstResponder(root)
+                return true
+            }
+            if !e.isARepeat { send(flags & plain != 0 ? .plain : .normal) }
             return true
         }
-        if cmd, let n = Int(e.charactersIgnoringModifiers ?? ""), (1...9).contains(n) {
-            if !e.isARepeat { send(shift ? .plain : .normal, at: n - 1) }
+        if flags == quick || flags == (quick | plain),
+            let i = [18, 19, 20, 21, 23, 22, 26, 28, 25].firstIndex(of: code)
+        {
+            if !e.isARepeat { send(flags == quick ? .normal : .plain, at: i) }
             return true
         }
         if let editing {
@@ -714,23 +821,50 @@ final class Strip: NSObject, NSWindowDelegate, NSSearchFieldDelegate {
             }
             return false
         }
+        if pendingQuery {
+            if code == kVK_End || (cmd && code == kVK_DownArrow) {
+                pendingEnd = true
+                pendingPaste = nil
+                return true
+            }
+            if code == kVK_Home || (cmd && code == kVK_UpArrow) {
+                pendingEnd = false
+                pendingPaste = nil
+                return true
+            }
+            if chord == bindings["stack"] { return true }
+        }
         if pendingQuery
             && (code == kVK_Delete || code == kVK_ForwardDelete || code == kVK_Space || (cmd && code != kVK_ANSI_C))
         {
             return true
         }
+        if chord == bindings["stack"] {
+            if !selected.isEmpty { onCommand?(.stack(selected)) }
+            return true
+        }
+        if chord == bindings["previous"] || chord == bindings["next"] {
+            let back = chord == bindings["previous"]
+            let ids: [ClipID?] = [nil] + boards.map { $0.id }
+            let idx = ids.firstIndex(of: query.board) ?? 0
+            chooseBoard(ids[(idx + ids.count + (back ? -1 : 1)) % ids.count])
+            return true
+        }
         if cmd {
             switch code {
             case kVK_ANSI_A: selectAllCards()
-            case kVK_ANSI_C: send(shift ? .copyPlain : .copy)
+            case kVK_ANSI_C: send(e.modifierFlags.contains(.option) || shift ? .copyPlain : .copy)
             case kVK_ANSI_E: if let current { onCommand?(.edit(current)) }
             case kVK_ANSI_R: if let current { onCommand?(.rename(current)) }
             case kVK_ANSI_N: onCommand?(shift ? .addBoard : .edit(nil))
             case kVK_ANSI_W: onCommand?(.dismiss)
-            case kVK_ANSI_Comma: onCommand?(.menu(more))
+            case kVK_ANSI_Comma: onCommand?(.settings)
+            case kVK_ANSI_T: onCommand?(.pause)
+            case kVK_ANSI_O: if let current { onCommand?(.open(current)) }
+            case kVK_ANSI_Z: onCommand?(.undo)
             case kVK_UpArrow: select(0)
-            case kVK_DownArrow: select(clips.count - 1)
-            case kVK_LeftArrow, kVK_RightArrow, kVK_ANSI_LeftBracket, kVK_ANSI_RightBracket:
+            case kVK_DownArrow: select(count - 1)
+            case kVK_ANSI_LeftBracket, kVK_ANSI_RightBracket:
                 let back = code == kVK_LeftArrow || code == kVK_ANSI_LeftBracket
                 let ids: [ClipID?] = [nil] + boards.map { $0.id }
                 let idx = ids.firstIndex(of: query.board) ?? 0
@@ -742,9 +876,9 @@ final class Strip: NSObject, NSWindowDelegate, NSSearchFieldDelegate {
         }
         switch code {
         case kVK_LeftArrow, kVK_UpArrow: select(max(0, cursor - 1), range: shift)
-        case kVK_RightArrow, kVK_DownArrow: select(min(clips.count - 1, cursor + 1), range: shift)
+        case kVK_RightArrow, kVK_DownArrow: select(min(count - 1, cursor + 1), range: shift)
         case kVK_Home: select(0)
-        case kVK_End: select(clips.count - 1)
+        case kVK_End: select(count - 1)
         case kVK_Delete, kVK_ForwardDelete: if !selected.isEmpty { onCommand?(.remove(selected)) }
         case kVK_Space: if let current, !e.isARepeat { onCommand?(.preview(current)) }
         default:

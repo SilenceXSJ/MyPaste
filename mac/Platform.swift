@@ -15,6 +15,9 @@ final class GlobalShortcut {
         !NSRunningApplication.runningApplications(withBundleIdentifier: "com.wiheads.paste").isEmpty
     }
 
+    private let signature: UInt32
+    init(signature: UInt32 = 0x4D59_5054) { self.signature = signature }
+    private(set) var binding: UInt32?
     var onOpen: (() -> Void)?
     private var key: EventHotKeyRef?
     private var handler: EventHandlerRef?
@@ -22,6 +25,7 @@ final class GlobalShortcut {
     private(set) var waitingForPaste = false
     var name: String {
         if waitingForPaste { return "⇧⌘V（等待 Paste 退出）" }
+        if index == -1, let binding { return Binding.label(binding) }
         return index > 0 ? Self.presets[index].name : "菜单栏图标"
     }
 
@@ -33,7 +37,19 @@ final class GlobalShortcut {
             waitingForPaste = true
             return true
         }
-        waitingForPaste = false
+        let automatic = pasteIsRunning ? [2, 3, 4] : [1, 2, 3, 4]
+        for candidate in preferred == 0 ? automatic : [preferred] {
+            guard (1..<Self.presets.count).contains(candidate) else { continue }
+            if bind(UInt32(kVK_ANSI_V) | Self.presets[candidate].flags, index: candidate) { return true }
+        }
+        return false
+    }
+
+    func bind(_ value: UInt32, index candidate: Int = -1) -> Bool {
+        if value == binding {
+            index = candidate
+            return true
+        }
         let target = GetApplicationEventTarget()
         if handler == nil {
             var press = EventTypeSpec(
@@ -47,33 +63,30 @@ final class GlobalShortcut {
                         GetEventParameter(
                             event, EventParamName(kEventParamDirectObject),
                             EventParamType(typeEventHotKeyID), nil, MemoryLayout<EventHotKeyID>.size,
-                            nil, &eventID) == noErr, eventID.signature == 0x4D59_5054
+                            nil, &eventID) == noErr
                     else { return OSStatus(eventNotHandledErr) }
-                    MainActor.assumeIsolated {
-                        let owner = Unmanaged<GlobalShortcut>.fromOpaque(raw).takeUnretainedValue()
+                    let signature = eventID.signature
+                    let owner = Unmanaged<GlobalShortcut>.fromOpaque(raw).takeUnretainedValue()
+                    return MainActor.assumeIsolated {
+                        guard signature == owner.signature else { return OSStatus(eventNotHandledErr) }
                         owner.onOpen?()
+                        return noErr
                     }
-                    return noErr
                 }, 1, &press, Unmanaged.passUnretained(self).toOpaque(), &handler)
             guard status == noErr else { return false }
         }
-        let automatic = pasteIsRunning ? [2, 3, 4] : [1, 2, 3, 4]
-        for candidate in preferred == 0 ? automatic : [preferred] {
-            guard (1..<Self.presets.count).contains(candidate) else { continue }
-            if index == candidate { return true }
-            var fresh: EventHotKeyRef?
-            let identity = EventHotKeyID(signature: 0x4D59_5054, id: UInt32(candidate))
-            guard
-                RegisterEventHotKey(
-                    UInt32(kVK_ANSI_V), Self.presets[candidate].flags, identity,
-                    target, UInt32(kEventHotKeyExclusive), &fresh) == noErr
-            else { continue }
-            if let key { UnregisterEventHotKey(key) }
-            key = fresh
-            index = candidate
-            return true
-        }
-        return false
+        var fresh: EventHotKeyRef?
+        let identity = EventHotKeyID(signature: signature, id: UInt32(max(0, candidate)))
+        guard
+            RegisterEventHotKey(value & 255, value & ~255, identity, target, UInt32(kEventHotKeyExclusive), &fresh)
+                == noErr
+        else { return false }
+        if let key { UnregisterEventHotKey(key) }
+        key = fresh
+        binding = value
+        waitingForPaste = false
+        index = candidate
+        return true
     }
 
     func stop() {
@@ -81,6 +94,7 @@ final class GlobalShortcut {
         if let handler { RemoveEventHandler(handler) }
         key = nil
         handler = nil
+        binding = nil
         index = 0
         waitingForPaste = false
     }
@@ -91,8 +105,8 @@ enum DirectPaste {
     private static let log = Logger(subsystem: "local.xsj.MyPaste", category: "DirectPaste")
     static func reportAccess() {
         // Only the permission outcome. No app identifiers or clipboard contents.
-        let access = front()?.bundleIdentifier.map { authorized($0) ? "allowed" : "not-granted" } ?? "no-target"
-        log.notice("Launch preflight for current destination: \(access, privacy: .public)")
+        let access = CGPreflightPostEventAccess() ? "allowed" : "not-granted"
+        log.notice("Launch preflight for all apps: \(access, privacy: .public)")
     }
     static func front() -> NSRunningApplication? {
         guard let app = NSWorkspace.shared.frontmostApplication,
@@ -111,12 +125,13 @@ enum DirectPaste {
         return address.assumingMemoryBound(to: Unmanaged<CFString>.self).pointee.takeUnretainedValue() as String
     }
 
-    static func authorized(_ bundle: String, prompt: Bool = false) -> Bool {
+    static func authorized(_ bundle: String) -> Bool {
         guard !bundle.isEmpty else { return false }
         if CGPreflightPostEventAccess() { return true }
         guard let key = targetKey else { return false }
-        var opts: [String: Any] = [key: bundle]
-        if prompt, let ask = option("kAXTrustedCheckOptionPrompt") { opts[ask] = true }
+        // Respect existing limited grants at delivery time. Never ask for
+        // individual apps or count a limited grant as global access.
+        let opts: [String: Any] = [key: bundle]
         return AXIsProcessTrustedWithOptions(opts as CFDictionary)
     }
 
@@ -174,11 +189,11 @@ enum DirectPaste {
         return .lostFocus
     }
 
-    static func postPaste(to pid: pid_t) -> Bool {
+    static func postPaste(to pid: pid_t, key: Int = kVK_ANSI_V) -> Bool {
         guard pid > 0, pid != getpid(),
             let source = CGEventSource(stateID: .privateState),
-            let down = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: true),
-            let up = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: false)
+            let down = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(key), keyDown: true),
+            let up = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(key), keyDown: false)
         else { return false }
         down.flags = .maskCommand
         up.flags = .maskCommand
@@ -203,78 +218,56 @@ enum DirectPaste {
 @MainActor
 final class PasteAuthorization {
     private static let log = Logger(subsystem: "local.xsj.MyPaste", category: "DirectPaste")
-    private static let requestedKey = "requestedPasteAccessAtInstall"
     private var task: Task<Void, Never>?
     var onReady: (() -> Void)?
-    var onSettings: ((Bool) -> Void)?
+    var onSettings: (() -> Void)?
 
-    static func shouldAskAtLaunch(
-        demo: Bool, direct: Bool, installed: Bool, requested: Bool, explicit: Bool
-    ) -> Bool {
-        !demo && direct && installed && (explicit || !requested)
+    // No system UI at login or on a normal launch. Only an explicit request.
+    static func shouldAskAtLaunch(demo: Bool, direct: Bool, installed: Bool, explicit: Bool) -> Bool {
+        !demo && direct && installed && explicit
     }
 
     func startIfNeeded(demo: Bool, direct: Bool) {
-        let installed = Bundle.main.bundleURL.standardizedFileURL.path == "/Applications/MyPaste.app"
-        let defaults = UserDefaults.standard
-        guard
-            Self.shouldAskAtLaunch(
-                demo: demo, direct: direct, installed: installed,
-                requested: defaults.bool(forKey: Self.requestedKey),
-                explicit: CommandLine.arguments.contains("--request-direct-paste")
-            )
-        else { return }
-        defaults.set(true, forKey: Self.requestedKey)
-        request(for: DirectPaste.front()?.bundleIdentifier, installing: true)
+        if Self.shouldAskAtLaunch(
+            demo: demo, direct: direct,
+            installed: Bundle.main.bundleURL.standardizedFileURL.path == "/Applications/MyPaste.app",
+            explicit: CommandLine.arguments.contains("--request-direct-paste"))
+        {
+            request()
+        }
     }
 
-    func request(for destination: String?, installing: Bool = false) {
+    func cancel() {
         task?.cancel()
-        let target = destination.flatMap { id in
-            !id.isEmpty && id != Bundle.main.bundleIdentifier && id != "com.apple.systempreferences" ? id : nil
-        }
+        task = nil
+    }
+
+    // Every entry point asks macOS for the same, non-targeted permission.
+    // Never infer global access from a particular destination or an open pane.
+    func request() {
+        cancel()
         task = Task { [weak self] in
-            guard let self else { return }
-            guard !Self.hasAccess(to: target) else {
-                Self.log.notice("PostEvent already available")
-                if !installing { onReady?() }
-                return
-            }
-            // Use the public request API, not a synthetic paste into a live app.
-            let began = ContinuousClock.now
-            let granted = CGRequestPostEventAccess()
-            Self.log.notice("PostEvent request returned \(granted, privacy: .public)")
-            guard !Task.isCancelled else { return }
-            if granted || Self.hasAccess(to: target) {
-                onReady?()
-                return
-            }
-            if !installing, let target {
-                _ = DirectPaste.authorized(target, prompt: true)
-            }
-            // Give the OS time to display a native sheet before falling back.
-            let returnedImmediately = began.duration(to: .now) < .seconds(1)
-            do { try await Task.sleep(for: .seconds(1.5)) } catch { return }
-            if !Self.hasAccess(to: target), returnedImmediately || !installing {
-                let opened = DirectPaste.openPrivacy()
-                Self.log.notice("Direct paste privacy pane opened: \(opened, privacy: .public)")
-                onSettings?(opened)
+            guard let self, !Task.isCancelled else { return }
+            if !CGPreflightPostEventAccess() {
+                let began = ContinuousClock.now
+                _ = CGRequestPostEventAccess()
+                guard !Task.isCancelled else { return }
+                if !CGPreflightPostEventAccess() && began.duration(to: .now) < .seconds(1) {
+                    try? await Task.sleep(for: .seconds(1))
+                    if !Task.isCancelled && !CGPreflightPostEventAccess() { onSettings?() }
+                }
             }
             for _ in 0..<120 {
-                if Self.hasAccess(to: target) {
-                    Self.log.notice("PostEvent authorization confirmed")
+                guard !Task.isCancelled else { return }
+                if CGPreflightPostEventAccess() {
                     onReady?()
                     return
                 }
-                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                try? await Task.sleep(for: .seconds(1))
             }
         }
     }
 
-    private static func hasAccess(to target: String?) -> Bool {
-        if let target { return DirectPaste.authorized(target) }
-        return CGPreflightPostEventAccess()
-    }
 }
 
 @MainActor
@@ -284,6 +277,9 @@ final class Toast {
     private let settings = NSButton(title: "去授权…", target: nil, action: nil)
     private var dismissal: Task<Void, Never>?
     var onRequestAccess: (() -> Void)?
+    #if PANEL_TEST
+        var showingAccessHint: Bool { panel.isVisible && !settings.isHidden }
+    #endif
 
     init() {
         panel = NSPanel(
@@ -329,6 +325,7 @@ final class Toast {
         guard let screen = NSScreen.underPointer else { return }
         dismissal?.cancel()
         panel.ignoresMouseEvents = !needsAccess
+        settings.title = "启用…"
         settings.isHidden = !needsAccess
         label.stringValue = text
         let frame = screen.visibleFrame

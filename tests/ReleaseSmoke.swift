@@ -1,41 +1,76 @@
 import AppKit
 import CoreGraphics
 
-// Launch the exact executable from the signed ZIP. Only look at bounds for
-// this child PID, without capturing the desktop or reading pasteboard data.
+// Use Launch Services so a direct executable launch cannot hide a launch
+// denial. Never reuse or quit a pre-existing instance. Only inspect bounds.
 @main
 @MainActor
 struct ReleaseSmoke {
-    static func main() throws {
-        guard CommandLine.arguments.count == 2 else { exit(2) }
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: CommandLine.arguments[1])
-        process.arguments = ["--demo"]
-        let originalGeneration = NSPasteboard.general.changeCount
-        try process.run()
-        defer {
-            if process.isRunning { process.terminate() }
-            process.waitUntilExit()
+    struct FailureToQuit: Error {}
+    static func main() async {
+        do { try await run() } catch {
+            print("FAIL Launch Services: \(error.localizedDescription)")
+            exit(1)
         }
+    }
+    static func run() async throws {
+        let guide = CommandLine.arguments.last == "--onboarding"
+        guard CommandLine.arguments.count == (guide ? 3 : 2) else { exit(2) }
+        let url = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true).standardizedFileURL
+        guard Bundle(url: url)?.bundleIdentifier == "local.xsj.MyPaste" else { exit(2) }
+        // LSMultipleInstancesProhibited may otherwise route the launch to
+        // the installed copy even with createsNewApplicationInstance.
+        guard
+            NSRunningApplication.runningApplications(withBundleIdentifier: "local.xsj.MyPaste").allSatisfy({
+                $0.isTerminated
+            })
+        else {
+            print("FAIL 请先退出正在运行的 MyPaste，再验证 ZIP，以免激活已安装版本。")
+            exit(1)
+        }
+        let existing = Set(NSWorkspace.shared.runningApplications.map(\.processIdentifier))
+        let config = NSWorkspace.OpenConfiguration()
+        config.arguments = guide ? ["--demo", "--onboarding"] : ["--demo"]
+        config.createsNewApplicationInstance = true
+        config.activates = false
+        config.promptsUserIfNeeded = false
+        let originalGeneration = NSPasteboard.general.changeCount
+        let process = try await NSWorkspace.shared.openApplication(at: url, configuration: config)
+        guard !existing.contains(process.processIdentifier),
+            process.bundleURL?.resolvingSymlinksInPath().path == url.resolvingSymlinksInPath().path
+        else {
+            print("FAIL Launch Services returned an existing or different app")
+            exit(1)
+        }
+        defer { if !process.isTerminated { process.terminate() } }
         let deadline = Date().addingTimeInterval(6)
-        while process.isRunning && Date() < deadline {
+        while !process.isTerminated && Date() < deadline {
             let visible =
                 CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
                 as? [[String: Any]] ?? []
             for row in visible where row[kCGWindowOwnerPID as String] as? pid_t == process.processIdentifier {
                 guard let bounds = row[kCGWindowBounds as String] as? [String: CGFloat],
                     let width = bounds["Width"], let height = bounds["Height"],
-                    height == 332, NSScreen.screens.contains(where: { abs($0.visibleFrame.width - width) < 1 })
+                    guide
+                        ? width == 600 && height == 510
+                        : height == 332
+                            && NSScreen.screens.contains(where: { abs($0.visibleFrame.width - width) < 1 })
                 else { continue }
-                print("PASS archived app displays \(Int(width)) × \(Int(height)) panel in demo mode")
+                print(
+                    "PASS Launch Services opened the app with a \(Int(width)) × \(Int(height)) panel in demo mode")
                 if NSPasteboard.general.changeCount == originalGeneration {
                     print("PASS system clipboard generation unchanged")
                 } else {
                     print("NOTE external clipboard activity during startup. Generation check inconclusive.")
                 }
-                return
+                process.terminate()
+                for _ in 0..<50 {
+                    if process.isTerminated { return }
+                    try await Task.sleep(for: .milliseconds(50))
+                }
+                throw FailureToQuit()
             }
-            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+            try await Task.sleep(for: .milliseconds(50))
         }
         throw NSError(
             domain: "MyPasteReleaseSmoke", code: 1,

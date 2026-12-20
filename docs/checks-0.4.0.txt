@@ -1,0 +1,267 @@
+MyPaste 0.4.0 (4) · macOS 27.3 (26C62) · arm64
+
+./scripts/test.sh
+running 14 tests
+test model::tests::common_password_markers_and_sources_are_ignored ... ok
+test model::tests::multi_copy_preserves_order_and_fails_safe_for_plain ... ok
+test model::tests::preserve_multiple_files_and_literal_percent ... ok
+test model::tests::identical_text_with_different_style_is_distinct ... ok
+test model::tests::classification_rejects_numeric_ids_and_non_web_urls ... ok
+test store::tests::search_tokens_sources_dates_and_literal_sql_metacharacters ... ok
+test store::tests::undo_and_clear ... ok
+test store::tests::transaction_rolls_back_invalid_pin_edit_and_reorder_work ... ok
+test store::tests::migrate_v1_preserves_history_and_preferences ... ok
+test store::tests::local_workflows ... ok
+test store::tests::clear_history_and_age_limit_leave_pins_searchable ... ok
+test store::tests::recopy_preserves_identity_and_pin ... ok
+test store::tests::full_clear_reclaims_large_image_pages ... ok
+test store::tests::reopen_database_restores_binary_parts_and_settings ... ok
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+running 0 tests
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+PASS startup skips old content
+PASS UTF-8 / emoji / whitespace round trip
+PASS independent NSTextView received Chinese, line breaks and emoji
+PASS second process for text
+PASS own write is skipped
+PASS public.png thumbnail and size
+PASS public.png byte-identical after SQLite and NSPasteboard
+PASS public.png full resolution
+PASS public.png retains alpha
+PASS public.png readable by native image destination
+PASS independent NSTextView received public.png image at source size
+PASS second process for public.png
+PASS public.png temporary file byte identity
+PASS independent recipient reads file URL as an image
+PASS second process for image-file
+PASS public.png image file back to original data
+PASS old temporary export cleaned
+PASS public.tiff thumbnail and size
+PASS public.tiff byte-identical after SQLite and NSPasteboard
+PASS public.tiff full resolution
+PASS public.tiff retains alpha
+PASS public.tiff readable by native image destination
+PASS independent NSTextView received public.tiff image at source size
+PASS second process for public.tiff
+PASS public.tiff temporary file byte identity
+PASS independent recipient reads file URL as an image
+PASS second process for image-file
+PASS public.tiff image file back to original data
+PASS old temporary export cleaned
+PASS public.jpeg thumbnail and size
+PASS public.jpeg byte-identical after SQLite and NSPasteboard
+PASS public.jpeg full resolution
+PASS public.jpeg readable by native image destination
+PASS independent NSTextView received public.jpeg image at source size
+PASS second process for public.jpeg
+PASS public.jpeg temporary file byte identity
+PASS independent recipient reads file URL as an image
+PASS second process for image-file
+PASS public.jpeg image file back to original data
+PASS old temporary export cleaned
+PASS 4K TIFF thumbnail uses original dimensions
+PASS 4K TIFF original round trip
+4K sample 33179970 bytes · 141 ms
+PASS 4K image deduplication
+PASS image with HTML, text and TIFF uses a single original PNG
+PASS native NSImage copy
+PASS native image restored
+PASS independent NSTextView received NSImage image at source size
+PASS second process for NSImage
+PASS GIF original bytes preserved
+PASS independent NSTextView received GIF image at source size
+PASS second process for GIF
+PASS 120 captures, complete pagination
+PASS 120 captures in expected order
+PASS binary ID order matches both pages
+PASS recopy promotes old ID after images
+PASS original RTF and plain representation
+PASS plain paste strips RTF
+PASS independent file URL writer
+PASS second process for files-in
+PASS multiple Finder URLs including literal %20
+PASS recipient can open both local files
+PASS second process for files-out
+PASS concealed content is rejected
+PASS ignored app
+PASS resume does not import paused data
+PASS excluded strings absent from search
+PASS HTML-only capture is searchable
+PASS mixed rich selections keep a styled representation
+PASS open uses complete link including tail
+PASS clear persists
+PASS reopen retains pin
+PASS isolated receiver ready
+PASS send ⌘V to isolated text destination
+PASS isolated receiver text-ok
+PASS send ⌘V to isolated image destination
+PASS isolated receiver image-ok
+PASS isolated receiver exit
+All isolated pasteboard checks passed
+2026-12-20 14:51:12.894 panel[25393:1423260] error messaging the mach port for IMKCFRunLoopWakeUpReliable
+sandbox_extension_consume failed: 1 (Operation not permitted)
+PASS isolated test mode
+PASS nonactivating panel receives keys
+PASS installed Paste height
+PASS first card selected
+PASS macOS 27.3 scoped AX key resolved
+PASS ordinary launch never opens system settings
+PASS demo never prompts
+PASS manual mode never prompts
+PASS uninstalled build skips automatic request
+PASS explicit installed request remains available
+PASS default shortcut is Shift-Command-V
+PASS wait for Paste without assigning an alternate shortcut
+SKIP ⇧⌘V registration test while in use by another application
+PASS two simultaneous custom Carbon registrations
+PASS Carbon routes each event exactly once and opens the panel
+PASS released Carbon shortcut can be reassigned
+PASS right arrow selects image
+PASS panel remains after preview
+PASS Return put full image on private macOS clipboard
+PASS NSImage can consume card
+PASS last item promoted after paste
+PASS search receives focus
+PASS ⌘1 returns original Chinese text
+PASS identify missing permission separately from copy-only mode
+PASS reject focus change
+PASS reject late clipboard replacement
+PASS paste conditions match
+PASS first Return selects results without pasting
+PASS Return during debounce waits for correct image
+PASS Escape dismisses
+PASS hidden panel removes outside click monitor
+PASS visible panel watches other apps' mouse presses
+PASS menu tracking protects the strip
+PASS outside click dismisses while search still has key focus
+PASS reopening clears the search and restores outside dismissal
+PASS outside click closes preview and panel together
+PASS outside click preserves the text editor
+PASS outside click works again after editing
+PASS dismissing cancels queued paste without rewriting the clipboard
+PASS empty history has no phantom selection
+PASS write text to named pasteboard
+PASS timer refreshes first text card
+PASS write image to named pasteboard
+PASS timer places image before earlier text
+PASS ⌘C on captured image returns original bytes
+PASS Return restores earlier text after image
+PASS copy while panel is hidden
+PASS immediate Return pastes new content after in-flight copy
+PASS copy image immediately before opening
+PASS immediate Return pastes latest image before next timer tick
+PASS command-click only changes selection
+PASS shift-click keeps range selection
+PASS drag does not paste
+PASS second mouse-up cannot send a duplicate paste
+PASS control-click opens context menu only
+PASS copy-only click respects user preference
+PASS one click requests paste and keeps content without access
+PASS first denied paste offers opt-in from the toast
+PASS second denied paste to same target stays manual without repeated authorization hint
+PASS single-click receiver ready
+PASS single text click posts exactly once after focus settles
+PASS single-click receiver text-ok
+PASS single click pastes exact clicked image once
+PASS single-click receiver image-ok
+PASS click receiver exit
+PASS jump to final item without fetching intervening pages
+PASS refresh preserves selected IDs and cursor across pages
+PASS immediate Return after End sends last item
+PASS End and Return while opening use the new order after previous paste promotion
+PASS card accepts an internal drag on its left edge
+PASS drop to reorder pinboard items
+PASS tab receives board reorder
+PASS board order persists after reload
+PASS tab receives cards from another board
+PASS no cross-board search leak
+PASS drop preflight rejects password sources and protected representations
+PASS foreign named pasteboard drop inserts before target
+PASS Finder drag exposes original bytes and URL
+PASS real pasteboard consumes both file and image drag representations
+PASS second thumbnail reuses the same bitmap
+PASS compact panel suppresses color headers
+PASS double-click mode single click selects only
+PASS double-click preference and compact height persist
+PASS duplicate custom shortcut rejected
+PASS custom next pinboard shortcut
+PASS three preferences tabs open without changing clipboard
+PASS Quick Look gets the untruncated file URL
+PASS PDFKit preserves both pages and renders a card
+PASS link preview waits for explicit network action
+PASS local WebKit returns a title and image preview
+PASS editing keeps the original bold run
+PASS stack from history preserves visible order
+PASS reverse stack
+PASS undo restores removed stack item
+PASS duplicate copies have independent queue positions
+PASS drag reorders queue
+PASS stack plain mode strips formatting
+PASS missing authorization retains queue
+PASS lost focus retains queue
+PASS closing the queue cancels delayed paste
+PASS manual out-of-turn copy consumes one
+PASS independent receiver ready
+PASS independent receiver stack-1
+PASS independent receiver stack-2
+PASS independent receiver stack-3
+PASS independent receiver stack-4
+PASS last item closes panel and recipient gets correct order including duplicates and Paste All
+PASS undo after Paste All restores remaining items
+PASS overflow keeps active board and menu visible
+All window checks passed
+
+./scripts/verify.sh
+PASS ZIP signature, executable, architecture, minimum macOS and icon
+PASS archived app displays 1800 × 332 panel in demo mode
+PASS system clipboard generation unchanged
+
+Repeat panel run 1
+sandbox_extension_consume failed: 1 (Operation not permitted)
+SKIP ⇧⌘V registration test while in use by another application
+All window checks passed
+PASS count 108
+
+Repeat panel run 2
+sandbox_extension_consume failed: 1 (Operation not permitted)
+SKIP ⇧⌘V registration test while in use by another application
+All window checks passed
+PASS count 108
+
+Benchmark
+bytes/sample body 380
+1000 tabs: results=0 median_ms=0.02
+1000 sources: results=24 median_ms=0.23
+1000 list: results=1000 median_ms=0.47
+1000 hit1: results=1 median_ms=0.45
+1000 miss: results=0 median_ms=0.48
+1000 hitAll: results=1000 median_ms=0.62
+1000 page2ByID: results=96 median_ms=0.42
+10000 tabs: results=0 median_ms=0.01
+10000 sources: results=24 median_ms=3.11
+10000 list: results=10000 median_ms=0.88
+10000 hit1: results=1 median_ms=6.06
+10000 miss: results=0 median_ms=6.36
+10000 hitAll: results=10000 median_ms=3.36
+10000 page2ByID: results=96 median_ms=0.41
+50000 tabs: results=0 median_ms=0.02
+50000 sources: results=24 median_ms=17.61
+50000 list: results=50000 median_ms=2.49
+50000 hit1: results=1 median_ms=25.89
+50000 miss: results=0 median_ms=27.02
+50000 hitAll: results=50000 median_ms=14.56
+50000 page2ByID: results=96 median_ms=0.38
+
+SHA-256
+d3165bac8a037134b61cf83afb9961ca35ce3b79771f27308e773baf831fe024  dist/MyPaste-0.4.0-arm64.zip
+
+Additional Launch Services and distribution checks
+PASS ZIP integrity, executable, architecture, minimum macOS and icon
+LOCAL ONLY: this test does not certify a downloaded ZIP. Use --distribution for Gatekeeper checks.
+PASS Launch Services opened the app with a 1800 × 332 panel in demo mode
+PASS system clipboard generation unchanged
+Distribution status 70
+Adhoc Signed App
+Notary Ticket Missing
+PASS installed local build 0.4.0 finished launching and opened 1800 x 332 panel and existing database
+NOTE startup direct paste preflight for current destination: not-granted

@@ -81,11 +81,17 @@ struct Settings: Codable, Equatable, Sendable {
     var height: Double
     var shortcut: Int
     var sound: Bool
+    var doubleClick: Bool
+    var hideIcon: Bool
+    var keys: [String: UInt32]
     var paused: Bool { pauseUntil < 0 || pauseUntil > timestamp() }
 
     enum CodingKeys: String, CodingKey {
         case direct, plain, days, ignored, height, shortcut, sound
         case pauseUntil = "pause_until"
+        case doubleClick = "double_click"
+        case hideIcon = "hide_icon"
+        case keys
     }
 }
 
@@ -105,6 +111,7 @@ struct Request: Encodable, Sendable {
     var time: Int64?
     var types: [[String]]?
     var plain: Bool?
+    var before: ClipID?
 }
 
 struct Response: Decodable, Sendable {
@@ -114,6 +121,7 @@ struct Response: Decodable, Sendable {
     var boards: [Board]?
     var sources: [[String]]?
     var count: Int?
+    var order: [ClipID]?
     var settings: Settings?
     var allowed: Bool?
     var types: [[String]]?
@@ -176,6 +184,18 @@ actor History {
         defer { mp_free_reply(reply) }
         var response = try CoreHandle.decode(reply)
         if let error = response.error { throw Failure(error) }
+        if input.op == "list", let count = response.count {
+            let buffer = mp_buffer(reply, 0)
+            guard buffer.len == count * MemoryLayout<ClipID>.stride else { throw Failure("历史顺序读取不完整") }
+            var ids = Array(repeating: ClipID(0), count: count)
+            if count > 0 {
+                guard let base = buffer.data else { throw Failure("历史顺序读取失败") }
+                ids.withUnsafeMutableBytes {
+                    $0.copyMemory(from: UnsafeRawBufferPointer(start: base, count: buffer.len))
+                }
+            }
+            response.order = ids
+        }
         var index = 0
         for keys in response.types ?? [] {
             var item: [String: Data] = [:]
@@ -195,7 +215,9 @@ actor History {
         return s
     }
 
-    func read(_ ids: [ClipID], plain: Bool = false) throws -> ClipData {
-        try call(Request(op: "get", ids: ids, plain: plain)).data
+    func read(_ ids: [ClipID], plain: Bool = false) async throws -> ClipData {
+        let data = try call(Request(op: "get", ids: ids, plain: plain)).data
+        if ids.count > 1 && !plain { return try await Rich.compose(data) }
+        return data
     }
 }

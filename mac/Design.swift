@@ -109,7 +109,44 @@ enum Art {
     }
 }
 
-class HoverView: NSView {
+class HoverView: NSView, NSDraggingSource {
+    var beginMove: ((NSEvent) -> Void)?
+    var finishMove: ((NSDragOperation) -> Void)?
+    var moving: LocalDrag?
+    var acceptMove: ((LocalDrag?, NSPasteboard, Bool) -> Bool)?
+    private var dropRight: Bool?
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation { draggingUpdated(sender) }
+    override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        guard acceptMove != nil else { return [] }
+        let right = convert(sender.draggingLocation, from: nil).x > bounds.midX
+        if right != dropRight {
+            dropRight = right
+            wantsLayer = true
+            layer?.borderWidth = 2
+            layer?.cornerRadius = 9
+            layer?.borderColor = NSColor.controlAccentColor.cgColor
+        }
+        return .copy
+    }
+    override func draggingExited(_ sender: (any NSDraggingInfo)?) {
+        dropRight = nil
+        layer?.borderWidth = 0
+    }
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        defer { draggingExited(sender) }
+        return acceptMove?(
+            (sender.draggingSource as? HoverView)?.moving, sender.draggingPasteboard, dropRight ?? false) ?? false
+    }
+    func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext)
+        -> NSDragOperation
+    {
+        if case .board = moving, context == .outsideApplication { return [] }
+        return .copy
+    }
+    func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        moving = nil
+        finishMove?(operation)
+    }
     private var area: NSTrackingArea?
     var hovered = false { didSet { needsDisplay = true } }
     override var isFlipped: Bool { true }
@@ -135,6 +172,7 @@ final class Tool: HoverView {
     var selected = false { didSet { needsDisplay = true } }
     var action: (() -> Void)?
     var menuAction: ((NSEvent) -> Void)?
+    private var down: NSPoint?
     var emphasis: NSColor? { didSet { needsDisplay = true } }
 
     convenience init(_ symbol: String?, _ title: String = "", tip: String) {
@@ -173,7 +211,24 @@ final class Tool: HoverView {
     }
 
     override func mouseDown(with event: NSEvent) {
-        if event.modifierFlags.contains(.control), menuAction != nil { menuAction?(event) } else { action?() }
+        if event.modifierFlags.contains(.control), menuAction != nil {
+            menuAction?(event)
+        } else if beginMove != nil {
+            down = event.locationInWindow
+        } else {
+            action?()
+        }
+    }
+    override func mouseDragged(with event: NSEvent) {
+        guard let down, hypot(event.locationInWindow.x - down.x, event.locationInWindow.y - down.y) > 5 else {
+            return
+        }
+        self.down = nil
+        beginMove?(event)
+    }
+    override func mouseUp(with event: NSEvent) {
+        defer { down = nil }
+        if down != nil && bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
     }
 
     override func rightMouseDown(with event: NSEvent) { menuAction?(event) }
@@ -185,6 +240,10 @@ final class Tool: HoverView {
 
 final class ClipCard: HoverView {
     var clip: Clip!
+    var doubleClick = false
+    var quickLabel = "⌘"
+    var styled: NSAttributedString?
+    var pageTitle: String?
     var number = 0
     var selected = false { didSet { if oldValue != selected { needsDisplay = true } } }
     var numbers = false { didSet { needsDisplay = true } }
@@ -203,13 +262,17 @@ final class ClipCard: HoverView {
             return
         }
         // Wait for release. Dragging across a card should never paste it.
-        if event.clickCount == 1 || (event.clickCount == 2 && event.modifierFlags.contains(.shift)) {
+        if event.clickCount == 1 || (event.clickCount == 2 && (doubleClick || event.modifierFlags.contains(.shift)))
+        {
             press = event
         }
     }
 
     override func mouseDragged(with event: NSEvent) {
-        if let press, !nearPress(event, press) { self.press = nil }
+        if let press, !nearPress(event, press) {
+            self.press = nil
+            beginMove?(event)
+        }
     }
 
     override func mouseUp(with event: NSEvent) {
@@ -254,28 +317,32 @@ final class ClipCard: HoverView {
         NSGraphicsContext.restoreGraphicsState()
         NSGraphicsContext.saveGraphicsState()
         outline.addClip()
-        let headerHeight = min(54, max(42, round(rect.height * 0.205)))
+        let compact = rect.height < 158
+        let headerHeight: CGFloat = compact ? 0 : min(54, max(42, round(rect.height * 0.205)))
         let head = NSRect(x: rect.minX, y: rect.minY, width: rect.width, height: headerHeight)
         let body = NSRect(x: rect.minX, y: head.maxY, width: rect.width, height: rect.maxY - head.maxY)
         let color = Art.hue(clip.source)
-        color.setFill()
-        head.fill()
-        let textWidth = rect.width - headerHeight - 20
-        let y = head.midY
-        Art.label(
-            clip.heading, in: NSRect(x: head.minX + 12, y: y - 18, width: textWidth, height: 19), size: 14,
-            weight: .semibold, color: .white)
-        Art.label(
-            "\(Art.age(clip.copied))  ·  \(clip.source.name)",
-            in: NSRect(x: head.minX + 12, y: y + 1, width: textWidth, height: 16),
-            size: 11.5, color: .white.withAlphaComponent(0.88))
-        let iconArea = NSRect(x: head.maxX - headerHeight, y: head.minY, width: headerHeight, height: headerHeight)
-        if let icon = Art.icon(clip.source) {
-            icon.draw(
-                in: iconArea.insetBy(dx: -3, dy: -3), from: .zero, operation: .sourceOver, fraction: 1,
-                respectFlipped: true, hints: nil)
-        } else {
-            Art.symbol(clip.kind.symbol, in: iconArea, color: .white, size: 23)
+        let y = compact ? head.minY + 18 : head.midY
+        if !compact {
+            color.setFill()
+            head.fill()
+            let textWidth = rect.width - headerHeight - 20
+            Art.label(
+                clip.heading, in: NSRect(x: head.minX + 12, y: y - 18, width: textWidth, height: 19), size: 14,
+                weight: .semibold, color: .white)
+            Art.label(
+                "\(Art.age(clip.copied))  ·  \(clip.source.name)",
+                in: NSRect(x: head.minX + 12, y: y + 1, width: textWidth, height: 16),
+                size: 11.5, color: .white.withAlphaComponent(0.88))
+            let iconArea = NSRect(
+                x: head.maxX - headerHeight, y: head.minY, width: headerHeight, height: headerHeight)
+            if let icon = Art.icon(clip.source) {
+                icon.draw(
+                    in: iconArea.insetBy(dx: -3, dy: -3), from: .zero, operation: .sourceOver, fraction: 1,
+                    respectFlipped: true, hints: nil)
+            } else {
+                Art.symbol(clip.kind.symbol, in: iconArea, color: .white, size: 23)
+            }
         }
         switch clip.kind {
         case .image, .pdf:
@@ -283,7 +350,7 @@ final class ClipCard: HoverView {
             body.fill()
             if let preview {
                 Art.photo(preview.image, in: body)
-                badge(preview.pixels, at: body)
+                if !compact { badge(preview.pixels, at: body) }
             } else {
                 Art.symbol(clip.kind.symbol, in: body, color: .tertiaryLabelColor, size: 38)
                 if displayFailure { badge("已存原件 · 暂无缩略图", at: body) }
@@ -292,26 +359,61 @@ final class ClipCard: HoverView {
             let paths = clip.snippet.components(separatedBy: "\n")
             let path = paths[0] as NSString
             let ext = path.pathExtension
-            let area = NSRect(x: body.midX - 42, y: body.midY - 62, width: 84, height: 84)
-            NSWorkspace.shared.icon(for: UTType(filenameExtension: ext) ?? .data)
-                .draw(in: area, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
-            Art.label(
-                path.lastPathComponent,
-                in: .init(x: body.minX + 12, y: body.maxY - 53, width: body.width - 24, height: 22),
-                size: 14, weight: .medium, alignment: .center)
-            footer(clip.detail, body)
+            if let preview {
+                Art.photo(preview.image, in: body.insetBy(dx: 8, dy: 6).insetBy(dx: 0, dy: compact ? 0 : 17))
+            } else {
+                let d = min(84, body.height - 40)
+                let area = NSRect(x: body.midX - d / 2, y: body.midY - d / 2 - 15, width: d, height: d)
+                NSWorkspace.shared.icon(for: UTType(filenameExtension: ext) ?? .data)
+                    .draw(
+                        in: area, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil
+                    )
+            }
+            if !compact || preview == nil {
+                Art.label(
+                    path.lastPathComponent,
+                    in: .init(x: body.minX + 12, y: body.maxY - 27, width: body.width - 24, height: 22),
+                    size: 14, weight: .medium, alignment: .center)
+            }
         case .color:
             if let tint = Self.color(clip.snippet) {
                 tint.setFill()
                 body.fill()
+                let code = clip.snippet.trimmingCharacters(in: .whitespacesAndNewlines)
+                let size = min(25, (body.width - 14) / CGFloat(max(1, code.count)) * 1.34)
                 Art.label(
-                    clip.snippet.trimmingCharacters(in: .whitespacesAndNewlines),
-                    in: .init(x: body.minX, y: body.midY - 17, width: body.width, height: 38), size: 25,
-                    weight: .semibold, color: tint.ink, alignment: .center)
+                    code,
+                    in: .init(x: body.minX, y: body.midY - size * 0.62, width: body.width, height: size * 1.4),
+                    size: size, weight: .semibold, color: tint.ink, alignment: .center)
             } else {
                 badge(clip.detail, at: body)
             }
         case .link:
+            if let preview {
+                Art.photo(
+                    preview.image,
+                    in: NSRect(x: body.minX, y: body.minY, width: body.width, height: body.height - 48))
+                Art.label(
+                    pageTitle ?? clip.detail,
+                    in: NSRect(x: body.minX + 10, y: body.maxY - 44, width: body.width - 20, height: 20), size: 13,
+                    weight: .semibold)
+                Art.label(
+                    clip.detail,
+                    in: NSRect(x: body.minX + 10, y: body.maxY - 24, width: body.width - 20, height: 18), size: 11,
+                    color: .secondaryLabelColor)
+                break
+            }
+            if compact {
+                Art.symbol(
+                    "link", in: .init(x: body.minX + 10, y: body.minY + 10, width: 23, height: 23), color: color,
+                    size: 17)
+                Art.label(
+                    clip.detail,
+                    in: .init(
+                        x: body.minX + 10, y: body.minY + 40, width: body.width - 20, height: body.height - 46),
+                    size: 13, weight: .semibold, wrap: true)
+                break
+            }
             let frame = NSRect(
                 x: body.minX + 14, y: body.minY + 14, width: body.width - 28, height: body.height - 28)
             Art.shape(
@@ -328,9 +430,24 @@ final class ClipCard: HoverView {
                 size: 13.5,
                 color: .secondaryLabelColor, wrap: true, spacing: 2)
         case .text, .rich:
-            let size: CGFloat = clip.snippet.count <= 15 ? 23 : (clip.snippet.count <= 70 ? 16 : 14)
+            if let styled {
+                NSColor.textBackgroundColor.setFill()
+                body.fill()
+                styled.draw(
+                    with: body.insetBy(dx: 12, dy: 10).insetBy(dx: 0, dy: clip.board != nil ? 15 : 0),
+                    options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+                break
+            }
+            let size: CGFloat =
+                compact
+                ? (clip.snippet.count < 12 ? 17 : 13)
+                : (clip.snippet.count <= 15 ? 23 : (clip.snippet.count <= 70 ? 16 : 14))
+            let inset: CGFloat = compact ? 10 : 13
+            let top: CGFloat = (clip.board != nil && !compact) ? 31 : 12
+            let bottom: CGFloat = compact ? (clip.board != nil ? 28 : 9) : 31
             let area = NSRect(
-                x: body.minX + 13, y: body.minY + 12, width: body.width - 26, height: body.height - 43)
+                x: body.minX + inset, y: body.minY + top, width: body.width - 2 * inset,
+                height: body.height - top - bottom)
             if clip.snippet.isEmpty {
                 Art.label("保留了原始格式", in: area, size: 14, color: .secondaryLabelColor)
             } else {
@@ -338,10 +455,11 @@ final class ClipCard: HoverView {
                     clip.snippet, in: area, size: size, weight: clip.snippet.count <= 15 ? .medium : .regular,
                     wrap: true, spacing: 3)
             }
-            footer(clip.detail, body)
+            if !compact { footer(clip.detail, body) }
         }
         if clip.board != nil {
-            let frame = NSRect(x: rect.maxX - 30, y: head.maxY + 7, width: 23, height: 23)
+            let frame = NSRect(
+                x: rect.maxX - 30, y: compact ? body.maxY - 28 : head.maxY + 7, width: 23, height: 23)
             Art.shape(frame, 11.5, fill: .black.withAlphaComponent(0.46))
             Art.symbol("pin.fill", in: frame, color: .white, size: 11)
         }
@@ -349,7 +467,8 @@ final class ClipCard: HoverView {
             let frame = NSRect(x: head.maxX - 47, y: y - 13, width: 40, height: 26)
             Art.shape(frame, 7, fill: .black.withAlphaComponent(0.78))
             Art.label(
-                "⌘\(number)", in: frame.insetBy(dx: 0, dy: 4), size: 14, weight: .semibold, color: .white,
+                "\(quickLabel)\(number)", in: frame.insetBy(dx: 0, dy: 4), size: 14, weight: .semibold,
+                color: .white,
                 alignment: .center)
         }
         NSGraphicsContext.restoreGraphicsState()
