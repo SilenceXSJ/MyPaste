@@ -1,0 +1,89 @@
+MyPaste 非商业使用许可协议 v1.0
+MyPaste Non-Commercial Use License v1.0
+
+Copyright © 2026 SilenceXSJ. All Rights Reserved.
+
+中文
+
+一、适用范围
+
+本协议适用于 SilenceXSJ（下称“作者”）享有著作权的 MyPaste 源代码、可执行程序、
+文档及其他原创资源（合称“本软件”）。除本协议明确授予的权利外，作者保留所有权利。
+
+二、允许的使用
+
+个人可为非商业目的免费获取、阅读、学习、备份、安装和使用本软件，也可自行编译
+未经修改的源代码供本人非商业使用。可调整本软件提供的设置。
+
+三、禁止商用
+
+本协议禁止将本软件的全部或部分用于商业目的，包括销售、出租、收费服务、广告
+变现、集成到商业产品或服务，以及在企业内部用于商业经营。免费提供软件本身不
+代表其用途一定属于非商业使用。获得二次开发或分发授权不包含商业使用权。
+
+四、须事先取得作者书面授权的行为
+
+即使不收费、不公开发布或仅供个人使用，下列行为也须事先取得作者书面授权。
+
+1. 修改、改编、移植本软件，进行二次开发，或将其代码或资源用于开发其他产品。
+2. 重新打包、向第三方分发或公开发布本软件的原版、修改版或其组成部分，包括
+   提供下载、建立分发镜像及上架应用商店。
+
+授权仅在作者书面同意的范围内有效。可通过本项目的 GitHub Issues 说明用途及
+拟修改或分发的范围并申请授权。提交申请、作者未回复或仓库公开均不表示同意。
+
+五、署名及例外
+
+须保留版权声明、作者署名和本协议，不得冒充原作者或暗示作者为第三方版本背书。
+本协议不限制适用法律允许无须授权即可实施的行为，也不限制 GitHub 服务条款
+赋予用户在平台内查看和 Fork 公开仓库的权利。第三方依赖及其他第三方材料各自
+适用其原有许可，本协议不改变这些许可。
+
+English
+
+1. Scope
+
+This license covers the MyPaste source code, executables, documentation and
+other original assets in which SilenceXSJ (the "Author") holds copyright
+(collectively, the "Software"). The Author reserves all rights not expressly
+granted under this license.
+
+2. Permitted use
+
+Individuals may obtain, read, study, back up, install and use the Software
+free of charge for personal, non-commercial purposes. They may also compile
+the unmodified source code for their own non-commercial use and adjust the
+settings provided by the Software.
+
+3. Commercial use prohibited
+
+This license prohibits commercial use of any part of the Software, including
+sales, rentals, paid services, advertising revenue, integration into commercial
+products or services, and internal use in business operations. Providing the
+Software free of charge does not by itself make the use non-commercial.
+Permission to develop or distribute the Software grants no commercial rights.
+
+4. Activities requiring prior written permission
+
+The following activities require the Author's prior written permission, even
+when carried out without charge, privately or solely for personal use.
+
+1. Modifying, adapting, porting or creating derivative works of the Software,
+   or using its code or assets to develop other products.
+2. Repackaging, distributing to others or publishing all or part of the original
+   or modified Software, including offering downloads, operating a distribution
+   mirror or listing it in an app store.
+
+Permission applies only within the scope the Author approves in writing.
+Requests may be submitted through the project's GitHub Issues with the purpose
+and proposed scope of modification or distribution. A request, silence from
+the Author or public access to the repository does not constitute permission.
+
+5. Attribution and exceptions
+
+Keep the copyright notice, attribution and this license intact. Do not claim
+original authorship or imply that the Author endorses a third-party version.
+This license does not restrict acts that applicable law permits without
+authorization or the right to view and fork a public repository on GitHub
+under its Terms of Service. Third-party dependencies and other third-party
+materials remain subject to their respective licenses.

@@ -1,0 +1,177 @@
+test model::tests::common_password_markers_and_sources_are_ignored ... ok
+test model::tests::multi_copy_preserves_order_and_fails_safe_for_plain ... ok
+test model::tests::identical_text_with_different_style_is_distinct ... ok
+test model::tests::preserve_multiple_files_and_literal_percent ... ok
+test model::tests::classification_rejects_numeric_ids_and_non_web_urls ... ok
+test store::tests::recopy_preserves_identity_and_pin ... ok
+test store::tests::clear_history_and_age_limit_leave_pins_searchable ... ok
+test store::tests::search_tokens_sources_dates_and_literal_sql_metacharacters ... ok
+test store::tests::transaction_rolls_back_invalid_pin_edit_and_reorder_work ... ok
+test store::tests::reopen_database_restores_binary_parts_and_settings ... ok
+test store::tests::full_clear_reclaims_large_image_pages ... ok
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+PASS startup skips old content
+PASS UTF-8 / emoji / whitespace round trip
+PASS independent NSTextView received Chinese, line breaks and emoji
+PASS second process for text
+PASS own write is skipped
+PASS public.png thumbnail and size
+PASS public.png byte-identical after SQLite and NSPasteboard
+PASS public.png full resolution
+PASS public.png retains alpha
+PASS public.png readable by native image destination
+PASS independent NSTextView received public.png image at source size
+PASS second process for public.png
+PASS public.png temporary file byte identity
+PASS independent recipient reads file URL as an image
+PASS second process for image-file
+PASS public.png image file back to original data
+PASS old temporary export cleaned
+PASS public.tiff thumbnail and size
+PASS public.tiff byte-identical after SQLite and NSPasteboard
+PASS public.tiff full resolution
+PASS public.tiff retains alpha
+PASS public.tiff readable by native image destination
+PASS independent NSTextView received public.tiff image at source size
+PASS second process for public.tiff
+PASS public.tiff temporary file byte identity
+PASS independent recipient reads file URL as an image
+PASS second process for image-file
+PASS public.tiff image file back to original data
+PASS old temporary export cleaned
+PASS public.jpeg thumbnail and size
+PASS public.jpeg byte-identical after SQLite and NSPasteboard
+PASS public.jpeg full resolution
+PASS public.jpeg readable by native image destination
+PASS independent NSTextView received public.jpeg image at source size
+PASS second process for public.jpeg
+PASS public.jpeg temporary file byte identity
+PASS independent recipient reads file URL as an image
+PASS second process for image-file
+PASS public.jpeg image file back to original data
+PASS old temporary export cleaned
+PASS 4K TIFF thumbnail uses original dimensions
+PASS 4K TIFF original round trip
+PASS 4K image deduplication
+PASS image with HTML, text and TIFF uses a single original PNG
+PASS native NSImage copy
+PASS native image restored
+PASS independent NSTextView received NSImage image at source size
+PASS second process for NSImage
+PASS GIF original bytes preserved
+PASS independent NSTextView received GIF image at source size
+PASS second process for GIF
+PASS 120 captures, complete pagination
+PASS 120 captures in expected order
+PASS recopy promotes old ID after images
+PASS original RTF and plain representation
+PASS plain paste strips RTF
+PASS independent file URL writer
+PASS second process for files-in
+PASS multiple Finder URLs including literal %20
+PASS recipient can open both local files
+PASS second process for files-out
+PASS concealed content is rejected
+PASS ignored app
+PASS resume does not import paused data
+PASS excluded strings absent from search
+PASS clear persists
+PASS reopen retains pin
+PASS isolated receiver ready
+PASS send ⌘V to isolated text destination
+PASS isolated receiver text-ok
+PASS send ⌘V to isolated image destination
+PASS isolated receiver image-ok
+PASS isolated receiver exit
+All isolated pasteboard checks passed
+PASS isolated test mode
+PASS nonactivating panel receives keys
+PASS installed Paste height
+PASS first card selected
+PASS macOS 27.3 scoped AX key resolved
+PASS installed first launch requests paste permission
+PASS normal relaunch does not prompt repeatedly
+PASS explicit installer request is supported
+PASS demo never requests permission
+PASS copy-only preference skips permission requests
+PASS uninstalled build never prompts on launch
+PASS default shortcut is Shift-Command-V
+PASS wait for Paste without assigning an alternate shortcut
+PASS register OS shortcut ⇧⌘V after Paste exits
+PASS Carbon activation opens the MyPaste panel exactly once
+PASS right arrow selects image
+PASS panel remains after preview
+PASS Return put full image on private macOS clipboard
+PASS NSImage can consume card
+PASS last item promoted after paste
+PASS search receives focus
+PASS ⌘1 returns original Chinese text
+PASS identify missing permission separately from copy-only mode
+PASS reject focus change
+PASS reject late clipboard replacement
+PASS paste conditions match
+PASS Return during debounce waits for correct image
+PASS Escape dismisses
+PASS hidden panel removes outside click monitor
+PASS visible panel watches other apps' mouse presses
+PASS menu tracking protects the strip
+PASS outside click dismisses while search still has key focus
+PASS reopening clears the search and restores outside dismissal
+PASS outside click closes preview and panel together
+PASS outside click preserves the text editor
+PASS outside click works again after editing
+PASS dismissing cancels queued paste without rewriting the clipboard
+PASS empty history has no phantom selection
+PASS write text to named pasteboard
+PASS timer refreshes first text card
+PASS write image to named pasteboard
+PASS timer places image before earlier text
+PASS ⌘C on captured image returns original bytes
+PASS Return restores earlier text after image
+PASS copy while panel is hidden
+PASS immediate Return pastes new content after in-flight copy
+PASS copy image immediately before opening
+PASS immediate Return pastes latest image before next timer tick
+PASS command-click only changes selection
+PASS shift-click keeps range selection
+PASS drag does not paste
+PASS second mouse-up cannot send a duplicate paste
+PASS control-click opens context menu only
+PASS copy-only click respects user preference
+PASS one click requests paste and keeps content without access
+PASS single-click receiver ready
+PASS single text click posts exactly once after focus settles
+PASS single-click receiver text-ok
+PASS single click pastes exact clicked image once
+PASS single-click receiver image-ok
+PASS click receiver exit
+All window checks passed
+PASS ZIP signature, executable, architecture, minimum macOS and icon
+PASS archived app displays 1800 × 332 panel in demo mode
+PASS system clipboard generation unchanged
+
+Separate cross-process check using an external, non-key test window
+Original
+Click target lies above panel false
+before: panel visible true
+received NSEventType(rawValue: 1) correctWindow=true
+received NSEventType(rawValue: 2) correctWindow=true
+after: panel visible true, clicks 2, pointer unchanged true
+Updated left
+Click target lies above panel false
+before: panel visible true
+received NSEventType(rawValue: 1) correctWindow=true
+received NSEventType(rawValue: 2) correctWindow=true
+after: panel visible false, clicks 2, pointer unchanged true
+Updated right
+Click target lies above panel false
+before: panel visible true
+received NSEventType(rawValue: 3) correctWindow=true
+received NSEventType(rawValue: 4) correctWindow=true
+after: panel visible false, clicks 2, pointer unchanged true
+Updated middle
+Click target lies above panel false
+before: panel visible true
+received NSEventType(rawValue: 25) correctWindow=true
+received NSEventType(rawValue: 26) correctWindow=true
+after: panel visible false, clicks 2, pointer unchanged true
