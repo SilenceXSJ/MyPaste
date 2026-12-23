@@ -22,6 +22,42 @@ import AppKit
         return nil
     }
 
+    // Rebuild inline text declarations from a small grammar. Never forward a
+    // style attribute verbatim: CSS may contain external images, fonts or imports.
+    private static let inlineStyle = try! NSRegularExpression(
+        pattern: #"(?i)\sstyle\s*=\s*(?:"([^"]*)"|'([^']*)')"#)
+    private static let textStyle = try! NSRegularExpression(
+        pattern: #"""
+            (?ix) \A (?:
+                (?:color|background-color|background):(?:\x23[0-9a-f]{3,8}|[a-z]+|rgba?\([0-9.,%\s/]+\)) |
+                font-weight:(?:normal|bold|bolder|lighter|[1-9]00) |
+                font-style:(?:normal|italic|oblique) |
+                font-size:(?:[0-9]{1,3}(?:\.[0-9]+)?(?:pt|px|em|rem|%)) |
+                font-family:[\p{L}\p{N}\x20,'"\-_]+ |
+                text-decoration(?:-line)?:(?:none|underline|line-through|underline\s+line-through) |
+                text-align:(?:left|right|center|justify|start|end)
+            ) \z
+            """#)
+
+    static func formattingAttribute(_ tag: Substring) -> String {
+        guard tag.utf8.count <= 8192, tag.localizedCaseInsensitiveContains("style") else { return "" }
+        let string = String(tag)
+        guard let match = inlineStyle.firstMatch(in: string, range: NSRange(string.startIndex..., in: string)),
+            let range = Range(match.range(at: 1), in: string) ?? Range(match.range(at: 2), in: string)
+        else { return "" }
+        let safe = string[range].split(separator: ";").compactMap { item -> String? in
+            guard let colon = item.firstIndex(of: ":") else { return nil }
+            let key = item[..<colon].trimmingCharacters(in: .whitespacesAndNewlines)
+            let value = item[item.index(after: colon)...].trimmingCharacters(in: .whitespacesAndNewlines)
+            let rule = "\(key):\(value)"
+            guard textStyle.firstMatch(in: rule, range: NSRange(rule.startIndex..., in: rule)) != nil else {
+                return nil
+            }
+            return rule.replacingOccurrences(of: "\"", with: "&quot;")
+        }
+        return safe.isEmpty ? "" : " style=\"\(safe.joined(separator:";"))\""
+    }
+
     // Only feed local formatting tags to the HTML importer. Never let the
     // clipboard initiate resource loads via styles, images, frames or scripts.
     static func offlineHTML(_ bytes: Data) -> NSAttributedString? {
@@ -30,7 +66,7 @@ import AppKit
             of: "(?is)<(script|style|head)\\b[^>]*>.*?</\\1\\s*>", with: "", options: .regularExpression)
         let allowed: Set<String> = [
             "b", "strong", "em", "i", "u", "s", "br", "p", "div", "pre", "code", "ul", "ol", "li", "h1", "h2", "h3",
-            "blockquote", "sub", "sup", "a", "table", "tr", "td", "th",
+            "blockquote", "sub", "sup", "a", "span", "table", "tr", "td", "th",
         ]
         var output = ""
         let parts = input.split(separator: "<", omittingEmptySubsequences: false)
@@ -43,13 +79,17 @@ import AppKit
             let close = tag.hasPrefix("/")
             let name = tag.dropFirst(close ? 1 : 0).prefix(while: { $0.isLetter || $0.isNumber }).lowercased()
             if allowed.contains(name) {
-                if !close && name == "a",
-                    let range = tag.range(
-                        of: #"(?i)\bhref\s*=\s*["']https?://[^"'<> ]+["']"#, options: .regularExpression)
-                {
-                    output += "<a " + tag[range] + ">"
+                if close {
+                    output += "</\(name)>"
                 } else {
-                    output += close ? "</\(name)>" : "<\(name)>"
+                    output += "<\(name)"
+                    if name == "a",
+                        let range = tag.range(
+                            of: #"(?i)\bhref\s*=\s*["']https?://[^"'<> ]+["']"#, options: .regularExpression)
+                    {
+                        output += " " + tag[range]
+                    }
+                    output += formattingAttribute(tag) + ">"
                 }
             }
             output += part[part.index(after: stop)...]

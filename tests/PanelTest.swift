@@ -19,7 +19,7 @@ enum PanelTest {
     static func render(_ strip: Strip, name: String) throws {
         try renderView(strip.root, name: name)
     }
-    static func renderView(_ v: NSView, name: String) throws {
+    @discardableResult static func renderView(_ v: NSView, name: String) throws -> NSBitmapImageRep {
         v.layoutSubtreeIfNeeded()
         v.displayIfNeeded()
         guard let bitmap = v.bitmapImageRepForCachingDisplay(in: v.bounds) else {
@@ -39,6 +39,7 @@ enum PanelTest {
             throw Failure("cannot encode view bitmap")
         }
         try bytes.write(to: URL(fileURLWithPath: "target/screens/\(name).png"))
+        return bitmap
     }
 
     static func key(_ key: Int, _ chars: String, _ strip: Strip, _ modifier: NSEvent.ModifierFlags = []) throws {
@@ -245,6 +246,7 @@ enum PanelTest {
         try await clickDelivery(c, png: source)
         try await advanced(c)
         try await onboarding(c)
+        try await richAppearance(c)
     }
 
     static func outsideClicks(_ c: Controller) async throws {

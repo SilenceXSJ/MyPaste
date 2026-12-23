@@ -25,3 +25,7 @@
 
 - 对照本机 Paste 5.0.7 的简体中文引导和 [Paste 的全局授权步骤](https://pasteapp.io/help/system-and-app-protection-override)，保留欢迎、快捷键、保留期、登录启动和全局直接粘贴。图形由 MyPaste 用 AppKit 绘制，无云同步页。授权按钮名称核对本机系统设置简体中文资源。
 - [Apple 代码签名要求](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements/)与[代码签名技术说明](https://developer.apple.com/library/archive/technotes/tn2206/)用于核对本机证书和跨构建身份验证。分发所需的 [Apple 公证](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow)需单独办理。
+
+## 0.4.2 富文本
+
+Paste 官方说明了[默认保留粘贴格式](https://pasteapp.io/help/what-paste-captures)、[临时或始终使用纯文本](https://pasteapp.io/help/paste-as-plain-text)以及[编辑时保留格式](https://pasteapp.io/help/edit-items-before-pasting)。本次对照仅使用公开说明。MyPaste 自行计算深浅主题下的文字对比度，显示时的调整独立于粘贴内容。

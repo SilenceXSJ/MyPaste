@@ -82,17 +82,7 @@ extension ClipCard {
             if record.kind == .rich, let first = parts.first, first.values.allSatisfy({ $0.count < 262144 }),
                 let text = Rich.styled(first)
             {
-                let short = NSMutableAttributedString(
-                    attributedString: text.attributedSubstring(
-                        from: NSRange(location: 0, length: min(640, text.length))))
-                let range = NSRange(location: 0, length: short.length)
-                short.enumerateAttribute(.font, in: range) { value, r, _ in
-                    guard let font = value as? NSFont else { return }
-                    short.addAttribute(
-                        .font, value: NSFontManager.shared.convert(font, toSize: min(20, max(12, font.pointSize))),
-                        range: r)
-                }
-                self?.styled = short
+                self?.styled = RichDisplay.preview(text, surface: .textBackgroundColor, maxFontSize: 20)
                 self?.needsDisplay = true
             }
             if record.kind == .files, let file = Rich.files(parts).first,

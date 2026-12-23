@@ -324,8 +324,11 @@ final class PasteStack: NSObject, NSTableViewDataSource, NSTableViewDelegate, NS
         let label = NSTextField(labelWithString: body.isEmpty ? entry.clip.heading : body)
         label.lineBreakMode = .byTruncatingTail
         label.frame = NSRect(x: 44, y: 22, width: 229, height: 18)
-        if let part = entry.parts.first, let d = part[Rich.rtf], d.count < 32000, let text = Rich.styled(part) {
-            label.attributedStringValue = text
+        if entry.clip.kind == .rich, let part = entry.parts.first, part.values.allSatisfy({ $0.count < 32000 }),
+            let text = Rich.styled(part)
+        {
+            label.attributedStringValue = RichDisplay.preview(
+                text, surface: tableView.backgroundColor, maxFontSize: 14)
         }
         cell.addSubview(label)
         let detail = NSTextField(labelWithString: "\(row+1)  ·  \(entry.clip.source.name)  ·  \(entry.clip.detail)")

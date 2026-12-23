@@ -16,8 +16,8 @@ codesign --verify --strict --deep --verbose=2 "$app"
 cmp dist/MyPaste.app/Contents/MacOS/MyPaste "$bin"
 test "$(lipo -archs "$bin")" = "arm64"
 test "$(plutil -extract LSMinimumSystemVersion raw "$app/Contents/Info.plist")" = "27.3"
-test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "0.4.1"
-test "$(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")" = "5"
+test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "0.4.2"
+test "$(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")" = "6"
 test -s "$app/Contents/Resources/AppIcon.icns"
 printf 'PASS ZIP integrity, executable, architecture, minimum macOS and icon\n'
 # codesign checks integrity only. A downloaded app must additionally pass

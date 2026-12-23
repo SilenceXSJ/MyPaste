@@ -146,6 +146,7 @@ final class Inspector: NSObject, NSWindowDelegate {
             }.joined(separator: "\n")
             if let first = data.first, let rich = Rich.styled(first) {
                 view.isRichText = true
+                view.layoutManager?.delegate = self
                 view.textStorage?.setAttributedString(rich)
                 if isEditing { label.stringValue = "保留格式   ·   ⌘B 粗体   ⌘I 斜体   ⌘U 下划线" }
             }
@@ -283,4 +284,23 @@ final class Inspector: NSObject, NSWindowDelegate {
 
 extension Inspector: NSTextViewDelegate {
     func textDidChange(_ notification: Notification) { dirty = true }
+}
+
+extension Inspector: NSLayoutManagerDelegate {
+    // Temporary drawing attributes never enter the text storage used by copy, edit and save.
+    nonisolated func layoutManager(
+        _ manager: NSLayoutManager,
+        shouldUseTemporaryAttributes attrs: [NSAttributedString.Key: Any],
+        forDrawingToScreen toScreen: Bool, atCharacterIndex index: Int, effectiveRange range: NSRangePointer?
+    ) -> [NSAttributedString.Key: Any]? {
+        guard let storage = manager.textStorage, index < storage.length, let range else { return attrs }
+        var run = NSRange()
+        let original = storage.attributes(at: index, effectiveRange: &run)
+        range.pointee = NSIntersectionRange(range.pointee, run)
+        var display = attrs
+        if display[.foregroundColor] == nil {
+            display[.foregroundColor] = RichDisplay.ink(original, surface: .textBackgroundColor)
+        }
+        return display
+    }
 }

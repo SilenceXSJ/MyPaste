@@ -79,7 +79,14 @@ struct Integration {
         view.isRichText = true
         view.importsGraphics = true
         guard view.readSelection(from: pb) else { throw Failure("NSTextView rejected \(type)") }
-        if type == "text" {
+        if type == "html" || type == "rtf" {
+            guard let storage = view.textStorage, storage.length > 0,
+                let font = storage.attribute(.font, at: 0, effectiveRange: nil) as? NSFont
+            else { throw Failure("missing recipient formatting") }
+            try expect(
+                NSFontManager.shared.traits(of: font).contains(.boldFontMask),
+                "independent rich text recipient receives bold \(type)")
+        } else if type == "text" {
             try expect(
                 view.string == "复制以后\n再粘贴 😀\n  leading spaces  ",
                 "independent NSTextView received Chinese, line breaks and emoji")
@@ -267,6 +274,7 @@ struct Integration {
         try expect(
             pb.data(forType: .rtf) == rtf && pb.string(forType: .string) == "native",
             "original RTF and plain representation")
+        try verifyRecipient(pb, "rtf")
         try cb.write(try await db.read([rich], plain: true))
         try expect(
             pb.data(forType: .rtf) == nil && pb.string(forType: .string) == "native", "plain paste strips RTF")
@@ -287,6 +295,45 @@ struct Integration {
         try expect(try await cb.poll(front: source) == nil, "resume does not import paused data")
         let privateResults = try await db.call(Request(op: "list", query: Query(text: "private"), offset: 0))
         try expect(privateResults.count == 0, "excluded strings absent from search")
+        let chrome = Data(
+            #"<span style="font-family: Helvetica; font-size: 18px; font-weight: 700; color: rgb(20, 64, 128); text-decoration: underline">Test 网页</span>"#
+                .utf8)
+        let webStyle = try await capture([[Rich.html: chrome, Formats.text: Data("Test 网页".utf8)]])
+        let normal = try await db.read([webStyle])
+        try cb.write(normal)
+        try expect(
+            pb.data(forType: .html) == chrome && pb.string(forType: .string) == "Test 网页",
+            "ordinary paste preserves original HTML byte-for-byte")
+        try verifyRecipient(pb, "html")
+        try cb.write(try await db.read([webStyle], plain: true))
+        try expect(
+            pb.data(forType: .html) == nil && pb.string(forType: .string) == "Test 网页",
+            "plain paste removes HTML only from outgoing copy")
+        try expect(
+            try await db.read([webStyle]) == normal, "plain paste leaves the original formatted history intact")
+        guard let preview = Rich.styled(normal[0]), preview.length > 0,
+            let font = preview.attribute(.font, at: 0, effectiveRange: nil) as? NSFont,
+            let color = (preview.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor)?
+                .usingColorSpace(.sRGB)
+        else { throw Failure("missing web style") }
+        try expect(
+            NSFontManager.shared.traits(of: font).contains(.boldFontMask) && font.pointSize == 18
+                && color.blueComponent > 0.45
+                && preview.attribute(.underlineStyle, at: 0, effectiveRange: nil) != nil,
+            "HTML preview preserves inline weight, size, color and underline")
+        let mixedStyles =
+            #"span style='background-image:url(https://example.org/a); color:#ABC; background:url(x); font-family:"PingFang SC", Arial; font-style:italic; display:none; padding:20px; background-color:rgba(255, 255, 0, 0.5)'"#
+        let filtered = Rich.formattingAttribute(mixedStyles[...])
+        try expect(
+            filtered.contains("color:#ABC") && filtered.contains("font-style:italic")
+                && filtered.contains("background-color:rgba") && filtered.contains("PingFang SC")
+                && !filtered.contains("url") && !filtered.contains("display") && !filtered.contains("padding"),
+            "offline HTML accepts text styles without loading resources or changing layout")
+        let merged = try await db.read([webStyle, rich])
+        let mergedText = Rich.styled(merged[0])!
+        try expect(
+            mergedText.attribute(.underlineStyle, at: 0, effectiveRange: nil) != nil
+                && mergedText.string.hasSuffix("native"), "merged HTML and RTF keep the first item's underline")
         let onlyHTML = try await capture([[Rich.html: Data("<b>仅有网页格式</b>".utf8)]])
         try expect(
             try await db.call(Request(op: "list", query: Query(text: "仅有网页"), offset: 0)).cards?.first?.id
